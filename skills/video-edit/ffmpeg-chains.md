@@ -51,7 +51,7 @@ outpoint 15.200
 
 ```bash
 ffmpeg -f concat -safe 0 -i ./video-work/segments.txt \
-  -c:v libx264 -preset medium -crf 18 -c:a aac -b:a 192k -movflags +faststart \
+  -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart \
   ./video-work/silence_removed.mp4
 ```
 
@@ -95,7 +95,7 @@ crop=iw/1.3:ih/1.3:min(max(cx*iw-iw/1.3/2\,0)\,iw-iw/1.3):min(max(cy*ih-ih/1.3/2
 ```bash
 ffmpeg -i "$INPUT" \
   -vf "colorbalance=rs=0.05:bs=-0.05,curves=master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1',eq=brightness=0.05" \
-  -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart "$OUTPUT"
+  -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a copy -movflags +faststart "$OUTPUT"
 ```
 
 | Filter | Parameters | Effect |

@@ -206,7 +206,7 @@ ffmpeg \
     [tmp3][ov3]overlay=enable='between(t,120.0,124.0)':eof_action=pass[final_video]
   " \
   -map "[final_video]" -map 0:a \
-  -c:v libx264 -preset medium -crf 18 \
+  -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p \
   -c:a copy \
   -movflags +faststart \
   -y ./video-work/assembled.mp4 \

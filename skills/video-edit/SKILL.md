@@ -124,7 +124,7 @@ spanning the whole file, so warn "no silence detected" and carry on. Re-encode (
 on non-keyframe cut points):
 ```bash
 ffmpeg -f concat -safe 0 -i ./video-work/segments.txt \
-  -c:v libx264 -preset medium -crf 18 -c:a aac -b:a 192k -movflags +faststart \
+  -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart \
   ./video-work/silence_removed.mp4
 "$PY" "${CLAUDE_SKILL_DIR}/scripts/remap_timestamps.py"   # transcript.json → post-cut timeline
 ```
@@ -152,7 +152,7 @@ Skip if `$CONTENT_TYPE` is `screen_recording` or `--no-zoom` was passed.
 3. Apply:
    ```bash
    ffmpeg -i ./video-work/silence_removed.mp4 -vf "$(cat ./video-work/zoom_filter.txt)" \
-     -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart ./video-work/zoomed.mp4
+     -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a copy -movflags +faststart ./video-work/zoomed.mp4
    ```
    `$CURRENT_VIDEO` = `./video-work/zoomed.mp4`.
 
@@ -162,9 +162,11 @@ Skip for `screen_recording`, for `mixed` with `static_ratio` > 0.5, or with `--n
 ```bash
 ffmpeg -i "$CURRENT_VIDEO" \
   -vf "colorbalance=rs=0.05:bs=-0.05,curves=master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1',eq=brightness=0.05" \
-  -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart ./video-work/color_corrected.mp4
+  -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a copy -movflags +faststart ./video-work/color_corrected.mp4
 ```
-Warm shift, gentle S-curve, small brightness lift. `$CURRENT_VIDEO` = `./video-work/color_corrected.mp4`.
+Warm shift, gentle S-curve, small brightness lift. `colorbalance` and `curves` work in RGB, so without
+`-pix_fmt yuv420p` libx264 writes 4:4:4 H.264, which QuickTime, phones and many players can't play.
+`$CURRENT_VIDEO` = `./video-work/color_corrected.mp4`.
 
 ## Step 6: Audio mastering (two-pass loudnorm)
 

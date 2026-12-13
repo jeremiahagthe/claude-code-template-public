@@ -93,7 +93,7 @@ B-roll goes under any overlay in the same window.
 ffmpeg -y -i ./video-work/edited.mp4 \
   -c:v libvpx-vp9 -i ./video-work/overlays/001_counter_12.5s.webm \
   -filter_complex "…" \
-  -map "[final_video]" -map 0:a -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart \
+  -map "[final_video]" -map 0:a -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a copy -movflags +faststart \
   ./video-work/assembled.mp4 2> ./video-work/ffmpeg-assembly.log
 ```
 The exit status is ffmpeg's own; the full log is in the file. Then check: `assembled.mp4` duration
