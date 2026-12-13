@@ -1,6 +1,6 @@
 ---
 name: pseo-audit
-description: Decide what to actually do on a programmatic-SEO site — a directory, catalog, comparison or location-page site — by measuring first and only then choosing between more pages, deeper templates, better data, or links. Use when someone asks whether to add pages/locales/countries, why a site has impressions but no clicks, whether to buy an aged domain, how to evaluate an SEO tactic thread, or wants an SEO/pSEO audit of a site they own. Also use before generating any programmatic page set, so the data rules apply from the start. Not for one-off blog copy, ad copy, or on-page copywriting.
+description: Decides what to do on a programmatic-SEO site — a directory, catalog, comparison or location-page site — by measuring first and only then choosing between more pages, deeper templates, better data, or links. Use when someone asks whether to add pages/locales/countries, why a site has impressions but no clicks, whether to buy an aged domain, how to evaluate an SEO tactic thread, or wants an SEO/pSEO audit of a site they own. Also use before generating any programmatic page set, so the data rules apply from the start. Not for one-off blog copy, ad copy, or on-page copywriting.
 ---
 
 # Programmatic SEO, measured before advised

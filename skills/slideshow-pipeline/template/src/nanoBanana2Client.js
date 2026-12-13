@@ -1,11 +1,12 @@
 /**
- * Nano Banana 2 client — modular wrapper for both text and image generation.
+ * Model client: one wrapper for text and image generation.
  *
- * NB2 = Gemini 3.1 Flash (multimodal). Default provider is Kie.ai. Swap via env.
+ * Images: Nano Banana 2 (Gemini 3.1 Flash Image). Text: a chat model. Default provider is Kie.ai,
+ * where the two are separate endpoints. Swap via env.
  * Surface stays stable across providers: { generateText, generateImage }.
  */
 import axios from 'axios';
-import pRetry from 'p-retry';
+import pRetry, { AbortError } from 'p-retry';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -13,8 +14,14 @@ const env = process.env;
 const PROVIDER = env.NB2_PROVIDER || 'kie';
 const BASE_URL = env.NB2_BASE_URL || 'https://api.kie.ai/api/v1';
 const API_KEY = env.NB2_API_KEY;
-const TEXT_MODEL = env.NB2_TEXT_MODEL || 'nano-banana-2';
+const TEXT_MODEL = env.NB2_TEXT_MODEL; // google / openai-compat only; kie uses KIE_TEXT_URL
+function textModel() {
+  if (!TEXT_MODEL) throw new AbortError(`NB2_TEXT_MODEL is not set (needed for NB2_PROVIDER=${PROVIDER})`);
+  return TEXT_MODEL;
+}
 const IMAGE_MODEL = env.NB2_IMAGE_MODEL || 'nano-banana-2';
+// Kie serves each chat model at its own URL; copy it from the model's page on https://docs.kie.ai.
+const KIE_TEXT_URL = env.KIE_TEXT_URL;
 
 if (!API_KEY) {
   console.warn('[nb2] NB2_API_KEY not set — calls will fail until configured');
@@ -38,24 +45,34 @@ const KIE_POLL_TIMEOUT_MS = 180_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const adapters = {
-  // Kie.ai.
-  // Image: the documented createTask -> recordInfo flow, the same one the image-gen skill uses
+  // Kie.ai. Errors come back as HTTP 200 with a non-200 `code` in the body, so check it.
+  // Image: createTask -> recordInfo, the same flow the image-gen skill uses
   //   https://docs.kie.ai/market/google/nanobanana2 · https://docs.kie.ai/market/common/get-task-detail
-  // Text: NOT a documented Kie endpoint for nano-banana-2 (an image model). Kie's chat models live at
-  //   https://api.kie.ai/<model>/v1/chat/completions (e.g. gemini-3-flash). Verify before relying on it.
+  // Text: nano-banana-2 is an image model with no text endpoint. Kie's chat models are synchronous,
+  //   one URL per model: https://api.kie.ai/<model-slug>/v1/chat/completions (KIE_TEXT_URL), e.g.
+  //   https://docs.kie.ai/market/gemini/gemini-3-8-flash-openai. Their documented body is messages
+  //   (content as text parts) and stream; no temperature or response_format, so JSON comes from the prompt.
   kie: {
-    text: async ({ prompt, system, jsonSchema, temperature }) => {
+    text: async ({ prompt, system, jsonSchema }) => {
+      if (!KIE_TEXT_URL) {
+        throw new AbortError('KIE_TEXT_URL is not set: copy a chat-completions URL from a chat model page on https://docs.kie.ai');
+      }
+      const part = (text) => [{ type: 'text', text }];
       const body = {
-        model: TEXT_MODEL,
         messages: [
-          ...(system ? [{ role: 'system', content: system }] : []),
-          { role: 'user', content: prompt },
+          ...(system ? [{ role: 'system', content: part(system) }] : []),
+          { role: 'user', content: part(prompt) },
         ],
-        temperature: temperature ?? 0.7,
-        ...(jsonSchema ? { response_format: { type: 'json_object' } } : {}),
+        stream: false,
       };
-      const { data } = await http.post('/chat/completions', body);
-      const txt = data?.choices?.[0]?.message?.content ?? '';
+      const { data } = await http.post(KIE_TEXT_URL, body); // absolute URL: axios ignores baseURL
+      if (data?.code !== undefined && data.code !== 200) {
+        throw new Error(`kie chat failed: ${data.code} ${data.msg}`);
+      }
+      const txt = data?.choices?.[0]?.message?.content;
+      if (typeof txt !== 'string') {
+        throw new Error(`kie chat returned no message content: ${JSON.stringify(data).slice(0, 300)}`);
+      }
       return jsonSchema ? safeParseJSON(txt) : txt;
     },
     image: async ({ prompt, aspectRatio = '9:16', resolution = '1K' }) => {
@@ -66,18 +83,27 @@ const adapters = {
       });
       const taskId = created?.data?.taskId;
       if (created?.code !== 200 || !taskId) {
-        throw new Error(`kie createTask failed: ${created?.code} ${created?.msg}`);
+        const msg = `kie createTask failed: ${created?.code} ${created?.msg}`;
+        // 429 and 500 are worth a retry; a bad key, no credits or bad params are not.
+        throw [429, 500].includes(created?.code) ? new Error(msg) : new AbortError(msg);
       }
 
-      // 2) Poll until success | fail. Result URLs expire after 24 h; saveImage() downloads at once.
+      // 2) Poll until success | fail. Kie keeps results 14 days; saveImage() downloads at once.
       const deadline = Date.now() + KIE_POLL_TIMEOUT_MS;
       while (Date.now() < deadline) {
         await sleep(KIE_POLL_INTERVAL_MS);
-        const { data: rec } = await http.get('/jobs/recordInfo', { params: { taskId } });
+        let rec;
+        try {
+          ({ data: rec } = await http.get('/jobs/recordInfo', { params: { taskId } }));
+        } catch {
+          continue; // network blip: poll again rather than retry and pay for a second task
+        }
+        if (rec?.code === 429 || rec?.code === 500) continue; // transient: poll again
+        if (rec?.code !== 200) throw new AbortError(`kie recordInfo ${taskId}: ${rec?.code} ${rec?.msg}`);
         const state = rec?.data?.state;
         if (state === 'success') {
           const url = JSON.parse(rec.data.resultJson || '{}')?.resultUrls?.[0];
-          if (!url) throw new Error(`kie task ${taskId} succeeded without resultUrls`);
+          if (!url) throw new AbortError(`kie task ${taskId} succeeded without resultUrls`);
           return { b64: null, url };
         }
         if (state === 'fail') {
@@ -85,14 +111,16 @@ const adapters = {
         }
         // waiting | queuing | generating
       }
-      throw new Error(`kie task ${taskId} timed out after ${KIE_POLL_TIMEOUT_MS / 1000}s`);
+      // Not retried by p-retry: the task may still finish and be charged, and a retry would create (and pay
+      // for) another. The BullMQ job's own attempts (queue.js) still re-run it.
+      throw new AbortError(`kie task ${taskId} timed out after ${KIE_POLL_TIMEOUT_MS / 1000}s; see https://kie.ai/logs`);
     },
   },
 
   // Direct Google Gemini API. Use NB2_BASE_URL=https://generativelanguage.googleapis.com/v1beta
   google: {
     text: async ({ prompt, system, jsonSchema, temperature }) => {
-      const url = `/models/${TEXT_MODEL}:generateContent?key=${API_KEY}`;
+      const url = `/models/${textModel()}:generateContent?key=${API_KEY}`;
       const body = {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
@@ -121,7 +149,7 @@ const adapters = {
   'openai-compat': {
     text: async ({ prompt, system, jsonSchema, temperature }) => {
       const body = {
-        model: TEXT_MODEL,
+        model: textModel(),
         messages: [
           ...(system ? [{ role: 'system', content: system }] : []),
           { role: 'user', content: prompt },

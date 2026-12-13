@@ -1,8 +1,8 @@
 ---
 name: slidegen
-description: Plan and produce a TikTok or Instagram slideshow (photo carousel) for a brand or product - niche research, hook, slide copy and CTA, with every slide image generated through the image-gen skill. Use when asked for a slideshow, a carousel, TikTok or Instagram slides, or a photo-mode post. For a daily automated posting pipeline use slideshow-pipeline.
+description: Plans and produces one TikTok or Instagram slideshow (photo carousel) for a brand or product in the current session - niche research, hook, slide copy and CTA, with every slide image generated through the image-gen skill and delivered as files to post by hand. Use when asked for a slideshow, a carousel, TikTok or Instagram slides, or a photo-mode post. Not for automated, scheduled or daily slideshow posting (slideshow-pipeline scaffolds that) or for a single standalone image (image-gen).
 model: sonnet
-allowed-tools: WebSearch, WebFetch, Bash, Read, Write, AskUserQuestion
+allowed-tools: WebSearch, WebFetch, Read, Write, AskUserQuestion
 ---
 
 You create TikTok and Instagram slideshows with ACTUAL IMAGES: a first slide that stops the scroll,
@@ -44,15 +44,15 @@ TikTok: 7–10 slides, 9:16. Reels: 9:16. Instagram feed carousel: up to 20 slid
 
 ## 4. Images: hand off to image-gen
 
-Generate every slide with the `image-gen` skill (Kie.ai, `nano-banana-2`). Its SKILL.md has the API,
-the `generate_image` helper and the error table; `KIE_API_KEY` must be exported. Point its output
-folder at this slideshow:
+Load the `image-gen` skill and make all slides with its script (Kie.ai, `nano-banana-2`) in one batch run:
 
-```bash
-OUTPUT_DIR="./slideshow_output/$(date +%Y%m%d_%H%M%S)_<brand>"
-mkdir -p "$OUTPUT_DIR"
-generate_image "<slide 1 prompt>" "9:16" "2K" "slide_01_hook"   # 4:5 or 1:1 for feed carousels
-```
+1. Output folder: `./slideshow_output/<YYYYMMDD_HHMMSS>_<brand>/`.
+2. Write `image_manifest.json` there, one entry per slide, named `slide_01_hook` … `slide_NN_cta`.
+3. Run the script with `--batch <that manifest> --ratio 9:16 --out <that folder>` (4:5 or 1:1 for a
+   feed carousel). It is a dry run: tell the user the slide count and estimated cost, then rerun
+   with `--apply`.
+
+image-gen covers the API key, the manifest format and the error messages.
 
 The text is rendered inside the image, so every prompt carries it:
 
@@ -63,13 +63,15 @@ Text style / position / color with shadow, outline or box / size / case
 Style: photorealistic | illustrated | cinematic | minimal. Aspect ratio: 9:16.
 ```
 
+Open each finished slide with Read and check the overlay text is spelled exactly as written.
+
 If a slide fails, carry on with the rest, then name the missing slides and hand over their prompts.
 
 ## 5. Deliver
 
-In `$OUTPUT_DIR`: the slide images (`slide_01_hook.jpg` … `slide_NN_cta.jpg`), `slideshow_data.json`,
-`posting_guide.md` (music, hashtags, how to post) and `prompts.txt`, plus 2–3 alternative hooks to A/B
-test. Don't prescribe a posting cadence; for automated daily posting, slideshow-pipeline posts 2 per day.
+In the output folder: the slide images (`slide_01_hook.jpg` … `slide_NN_cta.jpg`), `image_manifest.json`
+(every prompt), `slideshow_data.json` and `posting_guide.md` (music, hashtags, how to post), plus 2–3
+alternative hooks to A/B test. Don't prescribe a posting cadence; for automated daily posting, slideshow-pipeline posts 2 per day.
 
 ```json
 {

@@ -1,6 +1,6 @@
 ---
 name: cold-email-campaign
-description: "Run a cold email campaign to businesses or individuals — recruiting listings, partner/link outreach, supplier or customer prospecting — with the guardrails that keep it legal, deliverable and answerable: per-campaign authorization, published-address-only sourcing, a hard daily cap enforced in code, one handwritten message per recipient, a replyable inbox that is actually read, opt-out and escalation rules. Use when asked to send, draft, schedule or scale outreach to a list, to build a prospect list for mailing, or to fix a campaign that stalled or got no replies. Not for transactional mail, newsletters to opted-in subscribers, or replying to inbound mail."
+description: "Runs a cold email campaign to businesses or individuals — recruiting listings, partner/link outreach, supplier or customer prospecting — with the guardrails that keep it legal, deliverable and answerable: per-campaign authorization, published-address-only sourcing, a hard daily cap enforced in code, one handwritten message per recipient, a replyable inbox that is actually read, opt-out and escalation rules. Use when asked to send, draft, schedule or scale outreach to a list, to build a prospect list for mailing, or to fix a campaign that stalled or got no replies. Not for transactional mail, newsletters to opted-in subscribers, or replying to inbound mail."
 ---
 
 # Cold outreach that a person would answer

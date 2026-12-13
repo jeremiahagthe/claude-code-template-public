@@ -63,12 +63,13 @@ async function walkLibrary() {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Auto-tagging via NB2 vision                                               */
+/*  Auto-tagging (text guess, not vision yet)                                 */
 /* -------------------------------------------------------------------------- */
 
 async function autoTag(absPath, niche) {
-  // Read image, ask NB2 to describe it via a vision call.
-  // NB2 (Gemini 3.1 Flash) supports images-in via base64 in the message content.
+  // Not a vision call yet: the text model sees only the niche and a truncated base64 stub, so the
+  // tags are guesses. Kie's chat models accept images only as URLs ({ type: 'image_url' } parts), so
+  // real tagging means uploading the file first (Kie File Upload API) and sending that URL.
   const buf = await fs.readFile(absPath);
   const b64 = buf.toString('base64');
 
@@ -93,8 +94,9 @@ async function autoTag(absPath, niche) {
       mood: typeof result.mood === 'string' ? result.mood : 'neutral',
       subject: typeof result.subject === 'string' ? result.subject : 'unknown',
     };
-  } catch {
+  } catch (e) {
     // Fallback: empty tags. User can hand-edit manifest.json.
+    console.warn(`[library] auto-tag failed for ${absPath}: ${e.message}; left untagged`);
     return { tags: [], mood: 'neutral', subject: 'unknown' };
   }
 }
