@@ -1,197 +1,54 @@
 ---
 name: mcp-server-builder
 description: >
-  Comprehensive guide for building production-ready MCP (Model Context Protocol) servers and tools
-  that let AI agents interact with external APIs, databases, and services. Use this skill whenever
-  the user asks to build, create, scaffold, or debug an MCP server — whether in TypeScript or Python.
-  Also trigger when users mention "MCP tools", "MCP resources", "MCP prompts", "FastMCP",
-  "@modelcontextprotocol/sdk", connecting AI to APIs, building agent tools, or creating integrations
-  for Claude Desktop, VS Code Copilot, Cursor, or any MCP-compatible host. Covers stdio and
-  Streamable HTTP transports, OAuth/auth, tool annotations, structured outputs, and deployment.
+  Builds, extends and debugs MCP (Model Context Protocol) servers in TypeScript or Python with the
+  official v2 SDKs — tool design, input and output schemas, tool errors, stdio and Streamable HTTP
+  transports, bearer-token auth, MCP Inspector testing, and connecting the server to Claude Code or
+  another host. Use when the user asks to build, scaffold, add tools to, debug, migrate or deploy an
+  MCP server, wrap an API or database as agent tools, or mentions MCP tools, resources or prompts,
+  FastMCP, MCPServer, @modelcontextprotocol/server or @modelcontextprotocol/sdk. Not for adding an
+  existing third-party server to a host (that is `claude mcp add` or the host's config) or for
+  building an MCP client.
 ---
 
-# MCP Server Builder — Complete Guide
+# MCP Server Builder
 
-## What is MCP?
+## Rules
 
-The **Model Context Protocol (MCP)** is an open standard (by Anthropic, now under the Linux Foundation's
-Agentic AI Foundation) that lets AI applications connect to external tools and data through a unified
-JSON-RPC 2.0 interface. Think of it as "USB-C for AI agents" — build one server, connect it everywhere.
+- **Current majors only.** The spec revision is 2026-07-28; the SDKs are TypeScript `@modelcontextprotocol/server` 2.x and Python `mcp` 2.x (`from mcp.server import MCPServer`). Check the live versions before installing (`npm view @modelcontextprotocol/server version`, `pip index versions mcp`) and pin exact ones (`npm install --save-exact`, `uv add "mcp[cli]==X.Y.Z"`).
+- **Existing v1 project** (`@modelcontextprotocol/sdk`, `mcp.server.fastmcp.FastMCP`): never mix v1 and v2 code in one server. Either stay on v1 throughout or migrate first — TypeScript: `npx @modelcontextprotocol/codemod@latest v1-to-v2 .` then fix every `@mcp-codemod-error` marker; Python: https://py.sdk.modelcontextprotocol.io/migration/. The standalone `fastmcp` package (gofastmcp.com) is a different, third-party framework; if the project already uses it, follow its docs.
+- **stdio: stdout is the protocol channel.** Log to stderr only (`console.error`, Python `logging`). One `console.log` corrupts the JSON-RPC stream.
+- **Failures the model can fix are tool errors**, with a message that names the fix: TypeScript returns `{ isError: true, content: [...] }` (or throws); Python raises `ToolError`. Never return an error as a normal result — it reads as success. Python sends any other exception to the model only as `Error executing tool <name>` and logs the traceback.
+- **Every tool gets** a description that says what it does, when to use it and when not to; a typed input schema (Zod / Pydantic) with a description on every field; explicit annotations. The spec defaults assume the worst (`readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: true`), so a read-only tool without annotations looks destructive to the host.
+- **Secrets come from environment variables.** HTTP servers bind `127.0.0.1` locally, keep the SDK's Host/Origin validation on, allowlist real hostnames when public, and verify bearer tokens (including audience) before the MCP handler runs.
+- **Don't add Sampling, Roots, MCP protocol logging or the HTTP+SSE transport** to a new server — all deprecated in 2026-07-28. To ask the user something mid-call, use the SDK's input-required helpers (see the language reference), not push-style elicitation.
 
-An MCP server exposes three capability types:
+## Workflow
 
-| Capability  | Purpose                                        | Example                        |
-|-------------|------------------------------------------------|--------------------------------|
-| **Tools**   | Functions the LLM can call (with user approval)| `github_create_issue`          |
-| **Resources**| Read-only data accessed via URI templates      | `file://docs/{name}`           |
-| **Prompts** | Pre-written templates for common tasks         | `summarize-pr` prompt template |
+1. **Plan.** Read the target API's docs. List the 5–10 most valuable operations, one tool each (`service_verb_resource`). Pick the language that matches the user's stack, and the transport: **stdio** when a host launches the server as a local process, **Streamable HTTP** for one remote endpoint many clients share.
+2. **Read the references.** Load `${CLAUDE_SKILL_DIR}/typescript.md` or `${CLAUDE_SKILL_DIR}/python.md` before writing code, and `${CLAUDE_SKILL_DIR}/best-practices.md` for tool descriptions, pagination, response size and security.
+3. **Implement.** One shared API client (auth, timeouts, error mapping); register each tool with schema, annotations and description; paginate list tools; cap response size; add `outputSchema` + structured content where a program will consume the result.
+4. **Validate → fix → repeat** until every tool passes:
+   - Build or type-check (`npx tsc --noEmit`; `python -m py_compile server.py`).
+   - Open the MCP Inspector — `npx @modelcontextprotocol/inspector npx tsx src/index.ts` or `uv run mcp dev server.py` — and call every tool with valid input, invalid input (expect a tool error, not a crash), an empty result and a page past the end.
+   - HTTP: also `curl` a `tools/list` POST at the endpoint (see the language reference).
+   - Logic that parses, handles money or checks permissions gets an in-memory client test (both SDKs ship one).
+5. **Connect.** Claude Code: `claude mcp add --transport stdio --env API_KEY=... <name> -- node /abs/path/dist/index.js`, or `claude mcp add --transport http <name> https://host/mcp`. Other hosts take the same command or URL in their own config (`${CLAUDE_SKILL_DIR}/best-practices.md` → Deployment).
 
-This skill focuses primarily on **Tools** — the most common and impactful capability.
+## What the 2026-07-28 spec changed
 
----
+Changes that alter how a server is written (full list: https://modelcontextprotocol.io/specification/2026-07-28/changelog):
 
-## Quick Decision: TypeScript vs Python
+- **Stateless.** No `initialize` handshake and no `Mcp-Session-Id`: every request carries its protocol version and client capabilities in `_meta`, and servers answer `server/discover`. The SDKs handle this; your job is to keep no per-connection state. State that spans calls goes in an explicit handle the server mints and the model passes back as a tool argument.
+- **No server-initiated requests.** Elicitation, sampling and `roots/list` pushed from the server are replaced by multi round-trip requests: the handler returns an `input_required` result, the client answers and retries the call.
+- **Deprecated** (still work, don't adopt): Roots, Sampling, Logging (`notifications/message`), the HTTP+SSE transport, and OAuth Dynamic Client Registration (replaced by Client ID Metadata Documents).
+- **Legacy clients.** Hosts on 2025-era revisions still open with `initialize`. Both v2 SDKs serve both eras from the same server by default — keep that default unless every host you target speaks 2026-07-28.
+- **Schemas.** `inputSchema` / `outputSchema` accept any JSON Schema 2020-12; tool names should be 1–128 characters of `A-Z a-z 0-9 _ - .`, unique within the server.
 
-| Factor                 | TypeScript                          | Python                              |
-|------------------------|-------------------------------------|--------------------------------------|
-| **SDK**                | `@modelcontextprotocol/sdk` + `zod` | `mcp` (includes FastMCP)            |
-| **Validation**         | Zod schemas                        | Pydantic v2 models                  |
-| **Best for**           | Node stacks, editor tools, web APIs| Data/ML pipelines, rapid prototyping|
-| **Transport**          | stdio + Streamable HTTP (mature)   | stdio + Streamable HTTP             |
-| **Framework**          | Official SDK `McpServer` class     | FastMCP decorator-based             |
+## Reference files
 
-Both are first-class. Pick whichever matches your existing stack.
+- `${CLAUDE_SKILL_DIR}/typescript.md` — v2 TypeScript: setup, `registerTool`, Zod schemas, structured output, errors, stdio and HTTP serving, auth, input-required, tests, v1 migration.
+- `${CLAUDE_SKILL_DIR}/python.md` — v2 Python: `MCPServer`, type-hint schemas, structured output, `ToolError`, `run()` transports, context and lifespan, `Resolve`/`Elicit`, tests, v1 migration.
+- `${CLAUDE_SKILL_DIR}/best-practices.md` — naming, tool descriptions, annotations, response formats, pagination, errors, security, deployment, registry.
 
----
-
-## Build Process (4 Phases)
-
-### Phase 1 — Plan
-
-1. **Identify the API/service** you're wrapping. Fetch its docs.
-2. **List the tools** you'll expose. Start with the 5–10 most valuable operations.
-3. **Choose language** (TypeScript recommended for most; Python for data-heavy work).
-4. **Choose transport**: `stdio` for local/CLI use, `Streamable HTTP` for remote/multi-client.
-
-### Phase 2 — Implement
-
-Read the language-specific reference before writing code:
-
-- **TypeScript** → [📘 typescript.md](./typescript.md)
-- **Python** → [📘 python.md](./python.md)
-
-Core implementation checklist:
-
-- [ ] Initialize server with name + version
-- [ ] Create shared API client (auth, error handling, rate limiting)
-- [ ] Register each tool with: name, description, inputSchema, annotations
-- [ ] Support pagination for list operations
-- [ ] Return both text + structured content where possible
-- [ ] Handle errors with actionable messages (not stack traces)
-- [ ] **STDIO logging**: Never write to stdout — use stderr only
-
-### Phase 3 — Test
-
-```bash
-# TypeScript
-npm run build
-npx @modelcontextprotocol/inspector
-
-# Python
-python -m py_compile your_server.py
-# Or run with MCP Inspector
-```
-
-Verify:
-- All tools appear in Inspector's tool list
-- Valid inputs return expected results
-- Invalid inputs return helpful error messages
-- Pagination works correctly
-- Auth failures are handled gracefully
-
-### Phase 4 — Deploy & Connect
-
-**Local (stdio)**:
-Add to Claude Desktop config (`claude_desktop_config.json`):
-```json
-{
-  "mcpServers": {
-    "my-server": {
-      "command": "node",
-      "args": ["dist/index.js"],
-      "env": { "API_KEY": "..." }
-    }
-  }
-}
-```
-
-**Remote (Streamable HTTP)**:
-Deploy to any HTTPS host (Cloudflare Workers, Fly.io, AWS, Azure Functions).
-Use HTTPS in production. During dev, tunnel with `ngrok http <port>`.
-
----
-
-## Universal Best Practices
-
-### Naming Conventions
-
-| Element       | Convention                               | Example                    |
-|---------------|------------------------------------------|----------------------------|
-| Server (TS)   | `{service}-mcp-server`                  | `github-mcp-server`        |
-| Server (Py)   | `{service}_mcp`                         | `github_mcp`               |
-| Tool names    | `snake_case` with service prefix        | `github_create_issue`      |
-| Tool actions  | Start with verb                          | `get_`, `list_`, `create_` |
-
-### Tool Design Principles
-
-1. **Descriptions are critical** — the LLM reads them to decide which tool to call.
-   Include: what it does, parameters explained, return schema, examples, when NOT to use it.
-2. **Always add annotations**: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`.
-3. **Input validation**: Use Zod (TS) or Pydantic (Py) — never manual validation.
-4. **Pagination**: Return `has_more`, `next_offset`, `total_count`. Default 20–50 items.
-5. **Response formats**: Support both JSON and Markdown. JSON for programmatic use, Markdown for human readability.
-6. **Error messages**: Guide the agent toward solutions. Example:
-   `"Error: Rate limit exceeded. Try again in 30s or reduce page_size to 10."`
-
-### Security Essentials
-
-- Store API keys in environment variables, never in code
-- Validate and sanitize all inputs (Zod/Pydantic handle this)
-- Sanitize file paths to prevent directory traversal
-- For HTTP servers: validate `Origin` header, bind to `127.0.0.1` locally
-- OAuth 2.1 recommended for production remote servers (see MCP spec June 2025 updates)
-- MCP servers are now classified as OAuth Resource Servers — implement Resource Indicators (RFC 8707)
-
-### Code Quality
-
-- Extract shared utilities (API client, error formatting, pagination helpers)
-- Never duplicate code between tools — DRY principle
-- Use async/await for all I/O operations
-- Set character limits on large responses to avoid context overflow
-- Type everything explicitly (no `any` in TS, full type hints in Python)
-
----
-
-## Transport Reference
-
-### stdio (Local)
-- Communication via stdin/stdout JSON-RPC
-- Server runs as subprocess of the client
-- **Critical**: Never log to stdout — use stderr only
-- Best for: desktop apps, CLI tools, single-user
-
-### Streamable HTTP (Remote)
-- HTTP POST endpoint (typically `/mcp`)
-- Create new transport per request for stateless operation
-- Supports multiple simultaneous clients
-- Best for: cloud deployment, multi-user, web services
-- **Replaces deprecated SSE transport**
-
----
-
-## Advanced Features
-
-Read the language-specific references for implementation details on:
-
-- **Resources**: URI-template based data access (`@mcp.resource` / `server.registerResource`)
-- **Prompts**: Pre-built prompt templates for common workflows
-- **Structured Outputs**: `outputSchema` + `structuredContent` for typed responses
-- **Lifespan Management** (Python): Persistent DB connections, config loading
-- **Context API** (Python): Progress reporting, logging, user elicitation
-- **Notifications**: Alert clients when tools/resources change
-- **MCP Apps**: Full HTML UI widgets served as MCP resources (new in late 2025)
-
----
-
-## Reference Files
-
-Load these as needed during implementation:
-
-- [📘 TypeScript Implementation Guide](./typescript.md) — Full TS/Node patterns, project structure, McpServer API, Zod schemas, Streamable HTTP setup, quality checklist
-- [📘 Python Implementation Guide](./python.md) — FastMCP patterns, Pydantic models, @mcp.tool decorator, Context API, lifespan management, quality checklist
-- [📘 Best Practices & Security](./best-practices.md) — Naming, pagination, response formats, transport selection, security hardening, tool annotations
-
-For the latest SDK docs, read the READMEs with `gh api repos/<owner>/<repo>/contents/<path>` (the raw Accept header returns markdown instead of base64 JSON):
-- **TypeScript**: `gh api repos/modelcontextprotocol/typescript-sdk/contents/README.md -H "Accept: application/vnd.github.raw"`
-- **Python**: `gh api repos/modelcontextprotocol/python-sdk/contents/README.md -H "Accept: application/vnd.github.raw"`
-- **MCP Spec**: Start at `https://modelcontextprotocol.io/sitemap.xml`, then fetch pages with `.md` suffix
+When a detail isn't in these files, read the current docs (Jina Reader, or append `.md` to a modelcontextprotocol.io URL): TypeScript https://ts.sdk.modelcontextprotocol.io/v2/, Python https://py.sdk.modelcontextprotocol.io/, spec https://modelcontextprotocol.io/specification/latest.

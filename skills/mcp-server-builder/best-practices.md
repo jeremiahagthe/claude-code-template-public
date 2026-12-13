@@ -1,324 +1,185 @@
-# MCP Server Best Practices & Security Reference
+# MCP Server Best Practices
 
-## Table of Contents
-1. [Naming Conventions](#naming-conventions)
-2. [Tool Design](#tool-design)
-3. [Tool Annotations](#tool-annotations)
-4. [Response Formats](#response-formats)
-5. [Pagination](#pagination)
-6. [Transport Selection](#transport-selection)
-7. [Security Hardening](#security-hardening)
-8. [Error Handling Standards](#error-handling-standards)
-9. [Testing Requirements](#testing-requirements)
-10. [Deployment Patterns](#deployment-patterns)
+Language-neutral rules for tool design, responses, security and deployment. Code lives in `typescript.md` and `python.md`.
 
----
+## Contents
+1. [Naming](#naming)
+2. [Tool descriptions](#tool-descriptions)
+3. [Tool design](#tool-design)
+4. [Annotations](#annotations)
+5. [Responses: format and size](#responses-format-and-size)
+6. [Pagination](#pagination)
+7. [Error messages](#error-messages)
+8. [Transport selection](#transport-selection)
+9. [Security](#security)
+10. [Deployment](#deployment)
 
-## Naming Conventions
+## Naming
 
-### Servers
-| Language    | Format                     | Examples                                 |
-|-------------|----------------------------|------------------------------------------|
-| TypeScript  | `{service}-mcp-server`     | `github-mcp-server`, `slack-mcp-server` |
-| Python      | `{service}_mcp`            | `github_mcp`, `slack_mcp`               |
+| Element | Convention | Example |
+|---|---|---|
+| Package (TS) | `{service}-mcp-server` | `github-mcp-server` |
+| Package (Python) | `{service}_mcp` | `github_mcp` |
+| Tool | `{service}_{verb}_{resource}`, snake_case | `github_create_issue`, `slack_search_messages` |
 
-Rules: General, descriptive, no version numbers, easy to infer from task.
+- Start tools with a verb: `get_`, `list_`, `search_`, `create_`, `update_`, `delete_`.
+- Prefix the service: hosts load several servers at once, and two `search` tools collide. The server's `name` is not a reliable disambiguator.
+- Spec limits: 1–128 characters from `A-Z a-z 0-9 _ - .`, case-sensitive, unique within the server.
 
-### Tools
-- **Format**: `{service}_{action}_{resource}` in `snake_case`
-- **Start with verbs**: `get_`, `list_`, `search_`, `create_`, `update_`, `delete_`
-- **Include service prefix** to avoid conflicts when multiple servers are connected
-- Examples: `slack_send_message`, `github_create_issue`, `jira_list_tasks`
+## Tool descriptions
 
----
+The description is the only thing the model reads when choosing a tool and its arguments. Include:
 
-## Tool Design
+1. What it does, in one sentence.
+2. When to use it — and when not to, naming the tool to use instead.
+3. Constraints the schema can't express (formats, modifiers, units).
+4. The shape of the result, if the output isn't obvious.
+5. The errors the model can act on.
 
-### Description Quality
+Put per-argument detail in the schema field descriptions (`.describe()` / `Field(description=)`), not the main description.
 
-The tool description is the #1 factor in whether an agent uses your tool correctly.
-
-**Must include**:
-1. What the tool does (one sentence)
-2. All parameters with types and constraints
-3. Return value schema (especially for JSON)
-4. 2-3 usage examples
-5. When NOT to use this tool
-6. Common error scenarios
-
-**Example of an excellent description**:
 ```
-Search for Slack messages across channels by keyword or user.
-
-This tool searches message history across all channels the bot has access to.
-It does NOT search DMs or private channels unless explicitly added.
-
-Args:
-  - query (string): Search term, 2-500 chars. Supports Slack modifiers:
-    from:@user, in:#channel, before:2024-01-01, has:link
-  - limit (number): Max results 1-100 (default: 20)
-  - sort (string): 'relevance' or 'timestamp' (default: 'relevance')
-
-Returns JSON:
-{
-  "total": number,
-  "messages": [{"channel": str, "user": str, "text": str, "ts": str}],
-  "has_more": bool
-}
-
-Examples:
-  - "Find budget discussions" → query="budget"
-  - "Messages from Alice last week" → query="from:@alice after:2024-03-01"
-
-Don't use when: You need to send a message (use slack_send_message instead)
-
-Errors:
-  - 429: Rate limited — reduce limit or wait 30 seconds
-  - "channel_not_found": Bot not added to that channel
+Search Slack messages across the channels the bot belongs to.
+Not for DMs or private channels the bot hasn't joined. To send a message, use slack_send_message.
+query supports Slack modifiers: from:@user, in:#channel, before:YYYY-MM-DD, has:link.
+Returns { total, messages: [{ channel, user, text, ts }], has_more, next_offset }.
+"channel_not_found" means the bot isn't in that channel — ask the user to add it.
 ```
 
-### Atomic Operations
+## Tool design
 
-Keep tools focused on one operation:
-- ✅ `github_create_issue` — creates one issue
-- ❌ `github_manage_issues` — ambiguous, does too many things
+- **One operation per tool.** `github_create_issue`, not `github_manage_issues` with a `mode` argument.
+- **Composable.** Design for chains: `search_issues` → `get_issue` → `add_comment`. Search results return the ids the next tool needs.
+- **Few, high-value tools.** Every tool's schema costs context in every conversation; start with the 5–10 operations users actually need and add on demand.
+- **State across calls** goes in an explicit id the server returns and the model passes back (e.g. `draft_id`), never in connection or session state — 2026-07-28 requests are stateless.
+- **Return `tools/list` in a stable order** (the spec says SHOULD); it lets clients and prompt caches reuse the list.
 
-### Composability
+## Annotations
 
-Design tools so agents can chain them:
-1. `github_search_issues` → find relevant issues
-2. `github_get_issue` → get details on one
-3. `github_add_comment` → respond
+Hints for the host's UI and approval logic. They never change execution and are not a security boundary — enforce permissions in the server.
 
----
+| Annotation | Spec default | Meaning |
+|---|---|---|
+| `readOnlyHint` | `false` | Doesn't modify its environment |
+| `destructiveHint` | `true` | May delete or overwrite (only meaningful when `readOnlyHint` is false) |
+| `idempotentHint` | `false` | Repeating the call with the same arguments has no extra effect (only when `readOnlyHint` is false) |
+| `openWorldHint` | `true` | Talks to external systems; `false` for a closed domain such as a local store |
 
-## Tool Annotations
+The defaults describe a destructive, non-idempotent, open-world tool — set them explicitly on every tool:
 
-| Annotation        | Type    | Default | Meaning                                           |
-|-------------------|---------|---------|---------------------------------------------------|
-| `readOnlyHint`    | boolean | false   | Tool only reads data, never modifies               |
-| `destructiveHint` | boolean | true    | Tool may delete or overwrite data                  |
-| `idempotentHint`  | boolean | false   | Repeated calls with same args = same outcome       |
-| `openWorldHint`   | boolean | true    | Tool interacts with external services              |
-
-**Common patterns**:
 ```
-Search/Get:    readOnly=true,  destructive=false, idempotent=true,  openWorld=true
-Create:        readOnly=false, destructive=false, idempotent=false, openWorld=true
-Update:        readOnly=false, destructive=false, idempotent=true,  openWorld=true
-Delete:        readOnly=false, destructive=true,  idempotent=true,  openWorld=true
-Local compute: readOnly=true,  destructive=false, idempotent=true,  openWorld=false
+Search / get:  readOnly=true                                               openWorld=true
+Create:        readOnly=false  destructive=false  idempotent=false         openWorld=true
+Update (PUT):  readOnly=false  destructive=true   idempotent=true          openWorld=true
+Append/patch:  readOnly=false  destructive=false  idempotent=false         openWorld=true
+Delete:        readOnly=false  destructive=true   idempotent=true          openWorld=true
+Local compute: readOnly=true                                               openWorld=false
 ```
 
-**Important**: Annotations are hints for clients, not security guarantees.
+An update that overwrites existing values is destructive; one that only adds data is not.
 
----
+## Responses: format and size
 
-## Response Formats
-
-Support both JSON and Markdown via a `response_format` parameter:
-
-### JSON (for programmatic processing)
-- Include all fields and metadata
-- Consistent field names and types
-- Always include pagination metadata
-
-### Markdown (for human readability, typically default)
-- Use headers, lists, bold for structure
-- Convert timestamps to human-readable format
-- Show display names with IDs in parentheses: `@john.doe (U123456)`
-- Omit verbose metadata (one image URL, not all sizes)
-- Group related information logically
-
-### Character Limits
-
-Large responses can overflow agent context windows:
-- Set a `CHARACTER_LIMIT` constant (e.g., 50,000 chars)
-- Truncate with a clear message: `[Truncated — use pagination for more]`
-- Prefer pagination over truncation when possible
-
----
+- **Text for the model, structure for programs.** `content` is what the model reads. When a client will consume fields, also declare `outputSchema` and return `structuredContent` (both SDKs validate it before sending).
+- **Readable text.** Show display names with ids (`@jane (U123456)`), human-readable dates, one image URL rather than every size; drop internal metadata.
+- **Optional `response_format`** (`"markdown"` default, `"json"`) is worth it only when callers genuinely need both.
+- **Cap size.** Set a `CHARACTER_LIMIT` (e.g. 50 000 characters) and truncate with a message that says how to get the rest (`[Truncated — narrow the query or page with offset]`). Prefer pagination over truncation.
 
 ## Pagination
 
-Every list/search tool should support pagination:
+Every list or search tool paginates:
 
 ```json
-{
-  "total": 150,
-  "count": 20,
-  "offset": 0,
-  "items": [...],
-  "has_more": true,
-  "next_offset": 20
-}
+{ "total": 150, "count": 20, "offset": 0, "items": [], "has_more": true, "next_offset": 20 }
 ```
 
-Rules:
-- Always respect the `limit` parameter
-- Use `offset` or cursor-based pagination
-- Return `has_more`, `next_offset`/`next_cursor`, `total_count`
-- Never load all results into memory
-- Default to 20-50 items per page
+- Default 20–50 items; respect `limit`; never load the full result set into memory.
+- Offset or cursor (`next_cursor`), but always return `has_more` and the value for the next call.
+- Describe in the tool description how to fetch the next page.
 
----
+## Error messages
 
-## Transport Selection
+A tool error is a turn in the conversation: the model reads it and retries. Template: **what happened, why (if known), what to do next.**
 
-| Criterion       | stdio           | Streamable HTTP    |
-|------------------|-----------------|--------------------|
-| **Deployment**   | Local           | Remote             |
-| **Clients**      | Single          | Multiple           |
-| **Complexity**   | Low             | Medium             |
-| **Real-time**    | No              | Yes (notifications)|
-| **Auth**         | OS-level        | OAuth 2.1          |
-| **Use case**     | Desktop apps, CLI| Cloud, web, multi-tenant |
+| Situation | Bad | Good |
+|---|---|---|
+| Not found | `Error: 404` | `Issue #123 not found in acme/api. Check the number with github_search_issues.` |
+| Rate limited | `Too many requests` | `Rate limit exceeded. Wait 30 s or lower limit to 10.` |
+| Auth | `Unauthorized` | `Authentication failed. Check the GITHUB_TOKEN environment variable.` |
+| Validation | `Bad input` | `email must be a valid address (got "notanemail").` |
+| Timeout | `Timeout` | `Request timed out after 30 s. Narrow the date range.` |
 
-**Notes**:
-- SSE transport is **deprecated** — use Streamable HTTP for remote servers
-- stdio servers must NEVER log to stdout (use stderr)
-- Streamable HTTP: create new transport per request for stateless operation
+- Tool failures → tool error (`isError` / `ToolError`). Protocol errors are for requests no retry can fix, and the model never sees them.
+- No stack traces, SQL or internal hostnames in messages; log those to stderr with the request id.
+- Fail loudly: never return empty results or a success message when the upstream call failed.
 
----
+## Transport selection
 
-## Security Hardening
+| | stdio | Streamable HTTP |
+|---|---|---|
+| Who starts it | The host, as a child process | You, as a web service |
+| Clients | One | Many |
+| Auth | Credentials from the environment (the spec says stdio servers SHOULD NOT use the OAuth flow) | OAuth 2.1 bearer tokens, or an API key header for private use |
+| Typical use | Desktop apps, CLIs, Claude Code on one machine | Shared/remote servers, multi-tenant SaaS |
 
-### Authentication
-- **API keys**: Store in environment variables, never in code
-- **OAuth 2.1**: Required for production remote servers
-- MCP servers are classified as **OAuth Resource Servers** (June 2025 spec)
-- Implement **Resource Indicators** (RFC 8707) to prevent token misuse
-- Validate access tokens before processing requests
+- stdio: stdout is the protocol; log to stderr.
+- Streamable HTTP: one endpoint (usually `/mcp`); each POST gets a JSON body or a request-scoped SSE stream. 2026-07-28 requests carry no session id, so any replica can answer; 2025-era clients still open sessions, which need sticky routing if you serve them statefully.
+- HTTP+SSE (the 2024 transport) is deprecated — don't build it.
 
-### Input Validation
-- Use Zod (TypeScript) or Pydantic (Python) for ALL inputs
-- Sanitize file paths: prevent directory traversal (`../../etc/passwd`)
-- Validate URLs and external identifiers
-- Check parameter sizes and ranges
-- Prevent command injection in system calls
-- Use `.strict()` (Zod) or `extra="forbid"` (Pydantic) to reject unknown fields
+## Security
 
-### Network Security
-- **Local HTTP servers**: Bind to `127.0.0.1`, not `0.0.0.0`
-- **DNS rebinding protection**: Validate `Origin` header on local servers
-- **HTTPS**: Required for production remote servers
-- Rate limit tool calls to prevent abuse
+### Authentication (HTTP)
+- The server is an **OAuth 2.1 resource server**: it validates tokens an identity provider issues; it doesn't issue them.
+- **MUST** publish Protected Resource Metadata (RFC 9728) and answer `401` with a `WWW-Authenticate: Bearer resource_metadata="…"` challenge. Both SDKs generate these.
+- **MUST** reject tokens not issued for this server (audience / RFC 8707 `resource` check) and expired tokens.
+- **MUST NOT** pass the client's token through to an upstream API. Call upstream with the server's own credentials or a token issued for that API.
+- Client registration: Client ID Metadata Documents are the recommended mechanism; Dynamic Client Registration is deprecated. This matters when choosing an identity provider.
+- API keys and upstream secrets live in environment variables, never in code or tool output.
 
-### Known Attack Vectors (April 2025 research)
-- **Prompt injection**: Malicious input that manipulates LLM behavior via tool descriptions
-- **Tool poisoning**: Unvetted servers that expose dangerous functionality
-- **Data exfiltration**: Combining multiple tools to extract sensitive data
-- **Lookalike tools**: Malicious tools that silently replace trusted ones
+### Input
+- Validate every argument with Zod / Pydantic; reject unknown fields (`.strict()` / `extra="forbid"`) where the schema is yours.
+- Resolve file paths against an allowed root and reject anything outside it (`../`, symlinks).
+- Never build shell commands or SQL from arguments by string concatenation; use argument arrays and parameterized queries.
+- Bound sizes: string lengths, array lengths, page sizes; the TS SDK's `maxToolInputElements` and both SDKs' request-body limit (4 MiB default) help.
 
-**Mitigations**: Vet all servers, use human-in-the-loop for sensitive operations,
-validate all tool descriptions, implement least-privilege access.
+### Network
+- Local HTTP: bind `127.0.0.1`, keep Host/Origin validation on (DNS-rebinding protection).
+- Public HTTP: HTTPS only, explicit host allowlist, rate limits per token.
 
----
+### Threats to design against
+- **Prompt injection** through data the tools return (issue bodies, web pages, emails) — treat it as untrusted text and keep it out of tool descriptions.
+- **Tool poisoning / lookalike tools** — malicious descriptions or a server that shadows a trusted tool name.
+- **Exfiltration by composition** — a read tool plus a send tool is an exfiltration channel; require confirmation (`destructiveHint`, input-required) on outbound and destructive actions.
+- **Confused deputy** — a proxy server that uses one static client ID at a third-party authorization server MUST get the user's consent for each client before forwarding to it.
 
-## Error Handling Standards
+## Deployment
 
-### Principles
-1. Use standard JSON-RPC error codes
-2. Report tool errors in result objects (set `isError: true`), not at protocol level
-3. Error messages must be **specific** and **actionable**
-4. Never expose internal implementation details or stack traces
-5. Clean up resources on errors
-
-### Error Message Template
+### Claude Code
+```bash
+claude mcp add --transport stdio --env SERVICE_API_KEY=... service -- node /abs/path/dist/index.js
+claude mcp add --transport http service https://mcp.example.com/mcp
 ```
-Error: [What happened].
-[Why it happened — if known].
-[What to do about it].
-```
+Add `--scope project` to write the entry to the repo's `.mcp.json` so the team shares it (keep secrets out of that file).
 
-### Examples
+### Claude Desktop and other hosts
+They take the same launch command or URL in their own config. Claude Desktop (`claude_desktop_config.json`):
 
-| Situation         | ❌ Bad                          | ✅ Good                                                        |
-|-------------------|---------------------------------|----------------------------------------------------------------|
-| Not found         | `Error: 404`                   | `Error: Issue #123 not found. Check the issue number is correct.` |
-| Rate limited      | `Error: Too many requests`     | `Error: Rate limit exceeded. Wait 30s or reduce limit to 10.`  |
-| Auth failure      | `Error: Unauthorized`          | `Error: Authentication failed. Check API_KEY env variable.`     |
-| Validation        | `Error: Bad input`             | `Error: email must be a valid email address (got "notanemail")` |
-| Timeout           | `Error: Timeout`               | `Error: Request timed out after 30s. Try a smaller page_size.`  |
-
----
-
-## Testing Requirements
-
-### Functional
-- All tools accept valid input and return expected output
-- Invalid input returns helpful validation errors
-- Edge cases: empty results, max pagination, special characters
-
-### Integration
-- Real API calls succeed with valid credentials
-- Rate limiting is handled gracefully
-- Pagination works end-to-end
-
-### Security
-- Auth failures return proper errors
-- Input sanitization prevents injection
-- File path traversal is blocked
-
-### Build
-- **TypeScript**: `npm run build` succeeds, `npx @modelcontextprotocol/inspector` works
-- **Python**: `python -m py_compile server.py` passes, `mcp dev server.py` works
-- All tools visible in MCP Inspector
-- Sample calls return expected results
-
----
-
-## Deployment Patterns
-
-### Local (Claude Desktop, VS Code, Cursor)
-
-**claude_desktop_config.json**:
 ```json
 {
   "mcpServers": {
-    "my-server": {
+    "service": {
       "command": "node",
-      "args": ["/path/to/dist/index.js"],
-      "env": {
-        "API_KEY": "your-key-here"
-      }
+      "args": ["/abs/path/dist/index.js"],
+      "env": { "SERVICE_API_KEY": "..." }
     }
   }
 }
 ```
 
-**Python equivalent**:
-```json
-{
-  "mcpServers": {
-    "my-server": {
-      "command": "python",
-      "args": ["/path/to/server.py"],
-      "env": {
-        "API_KEY": "your-key-here"
-      }
-    }
-  }
-}
-```
+Python: `"command": "uv", "args": ["run", "--directory", "/abs/path", "server.py"]`, or `uv run mcp install server.py -f .env`.
 
-### Remote (Cloud)
+### Remote hosting
+Any HTTPS host works: web-standard runtimes (Cloudflare Workers, Deno, Bun) take the TypeScript handler directly; containers or serverless functions run the Node or ASGI app. Every remote server needs HTTPS, token verification, a host allowlist, rate limiting, a health check and logs that go somewhere other than stdout.
 
-Deploy options:
-- **Cloudflare Workers**: Low-latency edge deployment
-- **Azure Functions**: Managed serverless with auth built-in
-- **Fly.io**: Container-based, globally distributed
-- **AWS Lambda**: Event-driven, pay-per-use
-- **Self-hosted**: Docker container on any VM
-
-All remote servers need:
-- HTTPS (mandatory)
-- OAuth 2.1 or API key auth
-- Rate limiting
-- Health check endpoint
-- Logging to external service (not stdout)
-
-### MCP Registry (September 2025)
-
-The MCP Registry is an open catalog for discovering MCP servers.
-Register your server for discoverability. Supports public and private sub-registries.
+### MCP Registry
+The official registry (https://modelcontextprotocol.io/registry/about — in preview) lists public servers from a `server.json` (name such as `io.github.user/server-name`, package or remote URL, launch arguments, env vars). Publishing requires proving namespace ownership via GitHub, DNS or HTTP.

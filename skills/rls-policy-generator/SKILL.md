@@ -21,7 +21,12 @@ description: Conventions for Supabase migrations and RLS policies — migration 
   -- ROLLBACK:
   -- drop table if exists public.checklists cascade;
   ```
-- Apply through the project's own `supabase` MCP server (`.mcp.json`) or its linked CLI: `supabase db push --dry-run` first, then `supabase db push`, then check with `supabase migration list`. Never through an account-level Supabase connector unless you've confirmed it targets this project — it can reach every project in the account, production included.
+- Run it locally first: `supabase db reset` applies every migration to the local stack; then run the policy tests there.
+- Apply through the project's own `supabase` MCP server (`.mcp.json`) or its linked CLI. Never through an account-level Supabase connector unless you've confirmed it targets this project — it can reach every project in the account, production included.
+- Check `supabase --version` first. CLI 3.x targets the **local** database unless you pass `--remote` (2.x targets the linked project by default — run the same steps without `--remote`). On 3.x:
+  1. `supabase db push --remote --dry-run` — show the user which migrations will run.
+  2. `supabase db push --remote` once they approve; it asks for confirmation, and non-interactive runs need `--yes`, so add it only after that approval.
+  3. `supabase migration list --remote` — every local migration should show in the Remote column.
 
 ## Helper functions
 
@@ -44,15 +49,16 @@ as $$
 $$;
 
 revoke execute on function private.current_org_id() from public, anon;
+grant usage on schema private to authenticated;
 grant execute on function private.current_org_id() to authenticated;
 ```
 
 - **Schema:** `private` for helpers that only policies call (not exposed through the Data API, so clients can't call them); `public` only for functions the app calls as RPCs. Never `auth`.
-- **`security definer` + `set search_path = ''`**, with every name schema-qualified (`public.profiles`, `auth.uid()`); an unqualified name fails with "relation does not exist".
-- **Revoke EXECUTE from `public, anon`:** Supabase grants `anon` and `authenticated` EXECUTE on new `public` functions explicitly, so revoking from `public` alone leaves them callable. Then grant it to the roles whose policies call the helper — policies run as the querying role, and without the grant they fail with "permission denied for function".
+- **`security definer` + `set search_path = ''`**, with every name schema-qualified (`public.profiles`, `auth.uid()`); an unqualified name fails with "relation does not exist", and an unpinned search path lets a caller substitute their own object.
+- **Revoke EXECUTE from `public, anon`:** Supabase grants `anon` and `authenticated` EXECUTE on new `public` functions explicitly, so revoking from `public` alone leaves them callable. Then grant USAGE on the schema and EXECUTE on the function to the roles whose policies call the helper — policies run as the querying role, and without the grants they fail with "permission denied for schema private" or "permission denied for function".
 - **Auth check inside:** derive the caller from `(select auth.uid())` instead of trusting an argument, so a direct call reveals nothing beyond the caller's own data.
 - **Call it as `(select private.current_org_id())`** in policies: the `select` makes Postgres evaluate it once per statement instead of once per row.
-- **No same-table subqueries inside RLS:** a policy on `profiles` that selects from `profiles` fails with "infinite recursion detected in policy". Put the lookup in a helper — it runs as its owner (the table owner), so RLS doesn't re-apply.
+- **No same-table subqueries inside RLS:** a policy on `profiles` that selects from `profiles` — or two tables whose policies read each other — fails with "infinite recursion detected in policy for relation". Put the lookup in a helper: it runs as its owner, `postgres`, which bypasses RLS, so the policy doesn't re-apply. (It stays recursive if the owner lacks `bypassrls` or the table has `force row level security`.)
 
 ## Policies
 
@@ -64,23 +70,27 @@ create policy "observations_select" on public.observations
   for select to authenticated
   using (organization_id = (select private.current_org_id()));
 
+drop policy if exists "observations_insert" on public.observations;
 create policy "observations_insert" on public.observations
   for insert to authenticated
   with check (organization_id = (select private.current_org_id()));
 
+drop policy if exists "observations_update" on public.observations;
 create policy "observations_update" on public.observations
   for update to authenticated
   using (organization_id = (select private.current_org_id()))
   with check (organization_id = (select private.current_org_id()));
 
+drop policy if exists "observations_delete" on public.observations;
 create policy "observations_delete" on public.observations
   for delete to authenticated
   using (organization_id = (select private.current_org_id()));
 ```
 
 - Name the role on every policy (`to authenticated`). A policy without `to` also runs for `anon`, which has no EXECUTE on the helper, so anon requests error instead of returning nothing.
-- UPDATE: `using` picks the rows, `with check` validates the new row; omit `with check` and Postgres reuses `using` for it.
+- UPDATE: `using` picks the rows, `with check` validates the new row; omit `with check` and Postgres reuses `using` for it. An UPDATE that reads columns (`where`, `returning`) also needs a SELECT policy that lets the row through.
 - Role checks (e.g. admin-only delete) go through a helper that reads the project's own role names.
+- Views bypass RLS by default (they run as their owner, `postgres`). Create them `with (security_invoker = true)` so the underlying tables' policies apply to the caller.
 
 ### Restrictions are `as restrictive`
 
@@ -88,12 +98,14 @@ Permissive policies are OR'ed, so a permissive "can't edit" policy restricts not
 
 ```sql
 -- Rows older than 30 days are read-only
+drop policy if exists "observations_update_recent_only" on public.observations;
 create policy "observations_update_recent_only" on public.observations
   as restrictive for update to authenticated
   using (created_at > now() - interval '30 days');
 
 -- Verified rows can't be edited. `with check (true)`: without it the `using`
 -- is reused for the new row, which would also block verifying a row.
+drop policy if exists "observations_verified_locked" on public.observations;
 create policy "observations_verified_locked" on public.observations
   as restrictive for update to authenticated
   using (status <> 'verified')
@@ -126,6 +138,8 @@ grant execute on function public.validate_invite(text) to anon, authenticated;
 
 Client: `supabase.rpc('validate_invite', { code })`.
 
+Supabase warns against `security definer` functions in an exposed schema: anyone who may EXECUTE them runs them with the owner's rights. A public RPC like this one is the deliberate exception — it takes the secret as input, returns fixed columns, never writes, and every other definer function stays in `private`.
+
 ## Testing policies
 
 Impersonate a user inside a transaction, then roll back:
@@ -142,6 +156,8 @@ rollback;
 
 Run it as two users in different tenants and as `anon` (`set local role anon;`). `row_security = off` is not a bypass: for normal roles it makes any RLS-affected query error.
 
+Keep the cases as a regression suite: `supabase test new observations_rls` creates a pgTAP file under `supabase/tests/`, and `supabase test db` runs the suite against the local stack.
+
 List a table's policies (`permissive` shows PERMISSIVE or RESTRICTIVE):
 
 ```sql
@@ -156,7 +172,7 @@ where schemaname = 'public' and tablename = 'observations';
 - [ ] Migration made with `supabase migration new`, idempotent, rollback comment at the end
 - [ ] RLS enabled; a policy per operation the app performs, each with `to <role>`
 - [ ] UPDATE policies have `using` and `with check`; restrictions are `as restrictive`
-- [ ] No policy queries its own table; helpers are `security definer`, `set search_path = ''`, fully qualified, EXECUTE revoked from `public, anon` and granted where policies need it
+- [ ] No policy queries its own table; helpers are `security definer`, `set search_path = ''`, fully qualified, EXECUTE revoked from `public, anon`, schema USAGE and EXECUTE granted where policies need them
 - [ ] Functions in policies wrapped in `(select …)`; foreign keys and policy columns indexed
-- [ ] No anon SELECT policy on a table — public lookups go through a narrow RPC
-- [ ] Tested as two tenants and as `anon`; applied with `--dry-run` first, through the project's own MCP/CLI
+- [ ] No anon SELECT policy on a table — public lookups go through a narrow RPC; views use `security_invoker = true`
+- [ ] Tested locally as two tenants and as `anon`; applied with a dry run first (`--remote` on CLI 3.x), through the project's own MCP/CLI
