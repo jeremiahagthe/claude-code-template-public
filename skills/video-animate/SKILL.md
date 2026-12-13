@@ -1,240 +1,161 @@
 ---
 name: video-animate
 description: >
-  Motion graphics pipeline: detects "show moments" in video transcripts,
-  generates Remotion compositions (counters, flowcharts, comparisons, quotes,
-  bullet lists, subtitles), and renders transparent WebM overlays.
-  Use when someone says "video animate", "add animations", "add overlays",
-  "add graphics", "add motion graphics", or "make overlay clips".
-allowed-tools:
-  - Bash
-  - Read
-  - Write
-  - Glob
-  - Grep
-  - AskUserQuestion
+  Generates motion-graphics overlays for an edited video: finds "show moments" in the transcript (stats,
+  steps, comparisons, key quotes, lists), builds Remotion compositions for them plus keyword-highlighted
+  subtitles in the brand theme, and renders each as a transparent WebM. Use when someone says "video
+  animate", "add animations", "add overlays", "add graphics", "add motion graphics", "animated
+  subtitles" or "make overlay clips" for a video that /video-edit has processed. Second step of the
+  long-form pipeline. Not for cutting or cleaning raw footage (use video-edit), compositing the overlays
+  onto the video (video-finalize), ad cuts with burned-in captions (video-ad), or describing a video
+  (video-analyze).
+allowed-tools: Read, Write, Edit, Glob, Grep, AskUserQuestion, Bash(ffprobe *), Bash(node --version), Bash(npx remotion render *), Bash(npx remotion studio *), Bash(mkdir *)
 ---
 
-# Video Animate — Motion Graphics Pipeline
+# /video-animate — Motion Graphics Pipeline
 
-Generate animated overlay clips from a video transcript using Remotion.
-Each overlay renders as a transparent WebM (VP9, yuva420p) that composites
-on top of the edited video in the `/video-finalize` step.
+Pipeline: video-edit → **video-animate** → video-finalize; video-ad branches off the edit;
+video-analyze stands alone.
 
----
+Each overlay renders as a transparent WebM (VP9, `yuva420p`) that /video-finalize composites on top of
+`./video-work/edited.mp4`.
 
-## Prerequisites
+Shell variables don't persist between Bash calls: `$WORK`, `$PY`, `$FPS` below are placeholders for
+literal values. `$REMOTION` = `${CLAUDE_SKILL_DIR}/remotion` (the Remotion project; created on first run).
 
-Before running the pipeline, verify dependencies:
+## Reference files
 
-### 1. Node.js
-```bash
-node --version   # must be >= 18
-```
-If missing, stop and tell the user to install Node.js.
+- [moment-detection.md](moment-detection.md): what counts as a show moment, per component, with timing
+  and confidence rules (read in Step 3)
+- [remotion-template.md](remotion-template.md): project scaffold, themes, Root.tsx pattern, props of
+  every component
+- [components.md](components.md): full source of the six components (needed only for the scaffold)
 
-### 2. Remotion project
-Check if `~/.claude/skills/video-animate/remotion/` exists.
-If NOT, scaffold it (see "First-Run Scaffold" below).
+## Step 0: Pre-flight
 
-### 3. Source files
-- `./video-work/edited.mp4` — the edited video
-- `./video-work/transcript.json` — word-level transcript
+1. `node --version` must be ≥ 18; if not, stop and ask the user to install Node.js.
+2. `./video-work/edited.mp4` and `./video-work/transcript.json` must exist; if not, stop: "Run
+   /video-edit first." `$WORK` = the absolute path of the current folder.
+3. Read `${CLAUDE_SKILL_DIR}/../video-config.json`; use its `brand` block (fonts, `primary`,
+   `secondary`, `style`). Never hardcode colours. If the file is missing, use DM Serif Display / DM Sans,
+   `#E8620E` / `#0E5C58`, dark.
+4. If `$REMOTION` doesn't exist, scaffold it (see [First-run scaffold](#first-run-scaffold)).
+5. If `./video-work/overlays/` exists, ask: overwrite, back up to `overlays-{timestamp}/`, or cancel.
 
-If either is missing, tell the user to run `/video-edit` first.
-
-### 4. Brand config
-Read `~/.claude/skills/video-config.json`. If missing, use defaults:
-```json
-{
-  "brand": {
-    "heading_font": "DM Serif Display",
-    "body_font": "DM Sans",
-    "primary": "#E8620E",
-    "secondary": "#0E5C58",
-    "style": "dark"
-  }
-}
-```
-
----
-
-## Pipeline
-
-Execute these steps in order. Stop on any failure and report the error.
-
-### Step 1: Transcript Freshness Check
+## Step 1: Transcript freshness
 
 ```bash
-# Get edited video duration
-VIDEO_DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 ./video-work/edited.mp4)
-
-# Get transcript duration (last segment end time)
-TRANSCRIPT_DUR=$(node -e "
-  const t = require('./video-work/transcript.json');
-  const last = t.segments[t.segments.length - 1];
-  console.log(last.end);
-")
-
-# Compare — re-transcribe if delta > 1 second
-DELTA=$(node -e "console.log(Math.abs($VIDEO_DUR - $TRANSCRIPT_DUR))")
+ffprobe -v error -show_entries format=duration -of csv=p=0 ./video-work/edited.mp4
+node -e "const t=require('./video-work/transcript.json'); console.log(t.segments.at(-1).end)"
 ```
+If the two differ by more than 1 s, warn "Transcript is stale (delta: Xs). Re-transcribing…" and
+rebuild it with /video-edit's script, which overwrites `./video-work/transcript.json`:
+```bash
+"$PY" "${CLAUDE_SKILL_DIR}/../video-edit/scripts/transcribe.py" ./video-work/edited.mp4 auto
+```
+(`$PY` = the config's `python_venv`, resolved against the config's folder; /video-edit creates it.)
 
-If DELTA > 1.0:
-- Warn user: "Transcript is stale (delta: Xs). Re-transcribing..."
-- Re-run transcription using faster-whisper or Whisper API
-- Overwrite `./video-work/transcript.json`
-
-### Step 2: Probe Source Video
+## Step 2: Probe the video
 
 ```bash
-ffprobe -v error -select_streams v:0 \
-  -show_entries stream=width,height,r_frame_rate,codec_name \
-  -of json ./video-work/edited.mp4
+ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate -of json ./video-work/edited.mp4
 ```
+`WIDTH`, `HEIGHT` → composition size. `FPS` = `r_frame_rate` rounded to the nearest integer
+(30000/1001 → 30). Never upscale or change the frame rate.
 
-Extract:
-- `WIDTH` and `HEIGHT` — for Remotion composition dimensions
-- `FPS` — parse r_frame_rate fraction (e.g., "30000/1001" → 29.97, round to nearest int)
+## Step 3: Detect show moments
 
-### Step 3: Detect "Show Moments"
-
-Read `./video-work/transcript.json` and scan all segments for show moments.
-Use the pattern-matching rules in `~/.claude/skills/video-animate/moment-detection.md`.
-
-For each detected moment, produce a record:
+Scan every transcript segment with the rules in [moment-detection.md](moment-detection.md). One record
+per moment; `content` uses the component's prop names:
 ```json
 {
   "id": 1,
   "type": "counter",
+  "confidence": 0.8,
   "start_time": 12.5,
   "end_time": 18.0,
   "duration_s": 5.5,
-  "content": {
-    "target_number": 47,
-    "unit": "%",
-    "label": "conversion rate increase"
-  },
+  "content": {"targetNumber": 47, "unit": "%", "label": "conversion rate increase"},
   "source_text": "We saw a 47% increase in conversion rates"
 }
 ```
+Always add one `subtitles` moment covering the whole video (skip with `--no-subtitles`; with
+`--only-subtitles` it is the only one). Write all of them to `./video-work/moments.json`.
 
-Write all detected moments to `./video-work/moments.json`.
+Show the list (id, type, time range, content, confidence) and ask: "I found N show moments. Approve,
+or adjust?" **Never render before the user approves.**
 
-**Always generate a SubtitleTrack moment** covering the full video duration.
-This is the baseline overlay — keyword-highlighted subtitles throughout.
+## Step 4: Register compositions
 
-Present the detected moments to the user for review before proceeding.
-Ask: "I found N show moments. Review and approve, or adjust?"
+Regenerate `$REMOTION/src/Root.tsx` with one `<Composition>` per approved moment, following the
+generated example in [remotion-template.md](remotion-template.md#srcroottsx):
 
-### Step 4: Generate Remotion Compositions
+- `id` = `{NNN}-{type}`, e.g. `001-counter`. Remotion ids allow only letters, numbers and `-`; an
+  underscore fails the render.
+- `component` = the matching component from `./components/` (counter → `AnimatedCounter`, flowchart →
+  `Flowchart`, comparison → `Comparison`, quote → `QuoteCard`, bulletlist → `BulletList`, subtitles →
+  `SubtitleTrack`)
+- `durationInFrames` = `Math.round(duration_s * FPS)`; `fps`, `width`, `height` from Step 2
+- `defaultProps` = the moment's `content` plus `theme`: `darkTheme` or `lightTheme` per `brand.style`
+  or `--theme`. Copy `brand.primary` / `brand.secondary` / fonts into the theme files if they differ.
 
-For each approved moment, write a composition entry file at:
-`~/.claude/skills/video-animate/remotion/src/compositions/{id}_{type}.tsx`
+Subtitles: don't inline the transcript in Root.tsx. Write `{"segments": [...], "keywords": [...]}` to
+`./video-work/subtitle_props.json` and pass it with `--props` in Step 6 (input props override
+`defaultProps`).
 
-Each composition file:
-1. Imports the matching component from `../components/`
-2. Passes the moment's `content` as props
-3. Sets `durationInFrames` from `duration_s * FPS`
-4. Sets `width` and `height` from source video
-5. Uses the brand theme (`dark` or `light` from config)
+If `brand.heading_font` / `body_font` name other Google Fonts than DM Serif Display / DM Sans, update
+the two imports in `$REMOTION/src/fonts.ts` (module name = family name without spaces).
 
-Then update `~/.claude/skills/video-animate/remotion/src/Root.tsx` to register
-all compositions via `<Composition>` elements. `src/index.ts` (the entry point) calls
-`registerRoot(RemotionRoot)` and imports `src/fonts.ts`, which loads the brand fonts; if
-`video-config.json` names other Google Fonts than DM Serif Display / DM Sans, update the two
-imports there (module name = family name without spaces).
+## Step 5: Install dependencies
 
-### Step 5: Install Dependencies (if needed)
-
+Only when `$REMOTION/node_modules` is missing or `package.json` changed:
 ```bash
-cd ~/.claude/skills/video-animate/remotion
-npm install  # only if node_modules missing or package.json changed
+cd "${CLAUDE_SKILL_DIR}/remotion" && npm install
 ```
 
-### Step 6: Render Overlays
+## Step 6: Render
 
-For each composition, render a transparent WebM (VP9 with alpha, which /video-finalize
-decodes with `libvpx-vp9`):
-
+For each composition (time each render; Remotion is CPU-bound, so tell the user what to expect):
 ```bash
-WORK="$(pwd)"   # the user's project folder: capture it before cd
 mkdir -p "$WORK/video-work/overlays"
-cd ~/.claude/skills/video-animate/remotion
-npx remotion render src/index.ts {CompositionId} \
-  --codec=vp9 \
-  --pixel-format=yuva420p \
-  --image-format=png \
-  --output="$WORK/video-work/overlays/{NNN}_{type}_{start_time}s.webm"
+cd "${CLAUDE_SKILL_DIR}/remotion" && npx remotion render src/index.ts 001-counter \
+  --codec=vp9 --pixel-format=yuva420p --image-format=png \
+  --output="$WORK/video-work/overlays/001_counter_12.5s.webm"
 ```
+- Subtitles: add `--props="$WORK/video-work/subtitle_props.json"`.
+- File name: `{NNN}_{type}_{start_time}s.webm` (3-digit index, lowercase type, start with 1 decimal).
+  /video-finalize reads the start time from it.
+- `--output` must be absolute: after `cd`, a relative path lands inside the Remotion project.
+- MP4/H.264 has no alpha channel; always VP9 + `yuva420p` + PNG frames.
 
-**Output naming convention:** `overlays/001_counter_12.5s.webm`
-- 3-digit zero-padded index
-- component type (lowercase)
-- start timestamp with 1 decimal
+On a render error, show Remotion's output and the likely fix (missing font, missing dependency, bad
+composition id), then stop.
 
-`--output` must be absolute: after `cd`, a relative path would land inside the Remotion project.
+## Step 7: Verify and report
 
-### Step 7: Verify & Report
-
-After all renders complete:
-1. List all files in `./video-work/overlays/`
-2. Verify each WebM has the correct resolution and duration via `ffprobe`
-3. Report to user:
-   - Number of overlays rendered
-   - Total render time
-   - List of overlay files with timestamps
-   - Next step: "Run `/video-finalize` to composite these onto the edited video"
-
----
-
-## First-Run Scaffold
-
-If `~/.claude/skills/video-animate/remotion/` does not exist, create it.
-
-Refer to `~/.claude/skills/video-animate/remotion-template.md` for the complete
-project structure including:
-- `package.json` with all Remotion dependencies (exact versions)
-- `remotion.config.ts` configuration
-- `tsconfig.json`
-- `src/index.ts` entry point (`registerRoot(RemotionRoot)`)
-- `src/fonts.ts` brand font loading
-- `src/Root.tsx` shell
-- `src/themes/dark.ts` and `src/themes/light.ts`
-
-Refer to `~/.claude/skills/video-animate/components.md` for the complete source
-code of every component:
-- `src/components/AnimatedCounter.tsx`
-- `src/components/Flowchart.tsx`
-- `src/components/Comparison.tsx`
-- `src/components/QuoteCard.tsx`
-- `src/components/BulletList.tsx`
-- `src/components/SubtitleTrack.tsx`
-
-Write all files, then run:
+For every file in `./video-work/overlays/`:
 ```bash
-cd ~/.claude/skills/video-animate/remotion && npm install
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height:stream_tags=alpha_mode:format=duration -of json ./video-work/overlays/001_counter_12.5s.webm
 ```
+Pass: `vp9`, the source `WIDTH`×`HEIGHT`, `alpha_mode` = `1`, duration within one frame of `duration_s`.
+Re-render a failing overlay once; if it fails again, report it and leave it out.
 
----
+Report: overlays rendered (file, start time, duration), total render time, any skipped, and the next
+step: "Run /video-finalize to composite these onto the edited video."
 
-## Rules
+## First-run scaffold
 
-- **NEVER render without user approval** of the moments list
-- **NEVER overwrite existing overlays** without asking — if `overlays/` exists,
-  ask: "Previous overlays found. Overwrite, backup to overlays-{timestamp}/, or cancel?"
-- **Always use transparent WebM** — standard MP4/H.264 does NOT support alpha
-- **Match source resolution and FPS** — never upscale or change frame rate
-- **Brand consistency** — always read video-config.json, never hardcode colors
-- **Clean error reporting** — if a render fails, show the Remotion error output
-  and suggest fixes (usually missing fonts or dependency issues)
-- **SubtitleTrack is always generated** — it's the baseline overlay for every video
-- **Report render times** — Remotion rendering is CPU-bound; set expectations
+Create `$REMOTION` from [remotion-template.md](remotion-template.md) (`package.json` with exact
+versions, `tsconfig.json`, `remotion.config.ts`, `src/index.ts`, `src/fonts.ts`, `src/Root.tsx`,
+`src/themes/dark.ts`, `src/themes/light.ts`) and [components.md](components.md) (the six files in
+`src/components/`). Then run Step 5.
 
 ## Flags
 
-- `--theme dark|light` — override brand style (default: from config)
-- `--lang en|fi` — force language for moment detection patterns
-- `--no-subtitles` — skip SubtitleTrack generation
-- `--only-subtitles` — only generate SubtitleTrack, no other overlays
-- `--preview` — open Remotion Studio (`npx remotion studio src/index.ts`) instead of rendering (for visual review)
+| Flag | Effect |
+|---|---|
+| `--theme dark\|light` | Override `brand.style` |
+| `--lang en\|fi` | Force the language for moment patterns |
+| `--no-subtitles` | Skip the SubtitleTrack |
+| `--only-subtitles` | Render only the SubtitleTrack |
+| `--preview` | Open Remotion Studio instead of rendering: `cd "${CLAUDE_SKILL_DIR}/remotion" && npx remotion studio src/index.ts` |

@@ -2,6 +2,19 @@
 
 Comprehensive direct response marketing knowledge for automated ad generation. This is not generic marketing advice — it is practitioner-level DR copywriting translated into video editing decisions.
 
+## Contents
+- [Hook Formulas](#hook-formulas): PAS, AIDA, BAB, 4Ps, Star-Story-Solution
+- [Hook Variant Patterns](#hook-variant-patterns): pain, result and curiosity text hooks (EN/FI)
+- [Power Words](#power-words)
+- [CTA Best Practices by Platform](#cta-best-practices-by-platform)
+- [DR Overlays](#dr-overlays): captions (ASS), urgency, social proof, price anchor, CTA button
+- [Finnish DR: Cultural Notes](#finnish-dr-cultural-notes)
+- [Ad Fatigue Detection & Refresh](#ad-fatigue-detection--refresh)
+- [Pattern Interrupt Techniques](#pattern-interrupt-techniques)
+- [A/B Testing Framework](#ab-testing-framework)
+- [Aspect Ratio Details](#aspect-ratio-details): safe zones per platform
+- [Reframe Commands](#reframe-commands): face-anchored and centre crops per platform
+
 ---
 
 ## Hook Formulas
@@ -90,6 +103,19 @@ Narrative format. Best for 60s+ ads or when you have a compelling personal story
 - Star = introduce with relatable setup (first 5-8s)
 - Story = the full narrative arc, keep it moving (8-45s)
 - Solution = product reveal + CTA (last 10-15s)
+
+---
+
+## Hook Variant Patterns
+
+Used when the transcript has no natural opener for a hook type (SKILL.md Step 3): render the text as
+an overlay hook in the source language, brand colours, slam-in (no fade).
+
+| Hook | Opens with | EN patterns | FI patterns |
+|---|---|---|---|
+| Pain | Highest `problem`/`agitation` segment | "Tired of X?", "Still struggling with X?", "X is killing your Y" | "Kyllästyitkö X:ään?", "Yhä kamppailet X:n kanssa?", "X tuhoaa Y:si" |
+| Result | Highest `proof` segment | "How I got X in Y days", "From A to B in just C", "X results in Y weeks" | "Näin sain X:n Y päivässä", "A:sta B:hen vain C:ssä", "X tulosta Y viikossa" |
+| Curiosity | A pattern interrupt | "Stop doing X. Here's why.", "Everyone's wrong about X", "The X nobody talks about" | "Lopeta X. Tässä syy.", "Kaikki ovat väärässä X:stä", "X josta kukaan ei puhu" |
 
 ---
 
@@ -210,6 +236,46 @@ Specific numbers always outperform vague claims. "10,247 customers" beats "thous
 - **1:1 square** for feed, **4:5 portrait** for better real estate
 - **First 3s rule:** Meta's own data: 47% of ad value is delivered in first 3s. Front-load everything.
 - **Text on thumbnail:** Keep under 20% text coverage (old rule relaxed but still impacts delivery)
+
+---
+
+## DR Overlays
+
+Applied after the reframe, inside the platform's safe zone (see Aspect Ratio Details). Keep them clean
+and readable on a phone.
+
+### Captions (always, unless `--no-captions`)
+- Built per output as an ASS file from the word timestamps; burned in with the `ass` filter
+  (needs ffmpeg built with libass: check `ffmpeg -filters | grep ass`)
+- Max 2 lines, bottom third, ≥ 42 px at 1080p, brand `body_font` (fallback: any sans-serif)
+- Power words highlighted in `brand.primary`; language matches the transcript or `--lang`
+- Style line (1080x1920 example; `PlayResX`/`PlayResY` = the output size, `MarginR` = the platform's
+  right safe margin, `MarginV` = bottom safe zone + 20). `BorderStyle=3` draws an opaque box behind the
+  text in `OutlineColour`; `&H66000000` is black at ~60% opacity:
+  ```
+  Style: Caption,DM Sans,64,&H00FFFFFF,&H00FFFFFF,&H66000000,&H00000000,1,0,0,0,100,100,0,0,3,14,0,2,60,110,320,1
+  ```
+- ASS colours are `&HAABBGGRR` (alpha first, 00 = opaque, then blue-green-red): `#E8620E` →
+  `&H000E62E8`. Inline highlight: `{\c&H0E62E8&}word{\c&HFFFFFF&}`.
+
+### Urgency (last 3–5 s of every cut)
+- "Limited time" / "Rajoitettu aika" banner in `brand.primary`
+- Countdown (3-2-1 or a date) and a subtle CTA pulse (scale 1.0 → 1.05 → 1.0, 0.8 s cycle)
+
+### Social proof (only with numbers from `--social-proof` or the user)
+- "10,000+ customers" / "Yli 10 000 asiakasta", star rating (4.8/5)
+- Top bar or lower third, never on top of the captions
+
+### Price anchoring (only with `--price`)
+- Old price with a strike line (a `drawbox` across the old price), new price beside it,
+  "Save X%" / "Säästä X%"
+
+### CTA button
+- Solid rounded rectangle, `brand.primary` background, white text; slides up and fades in at the CTA
+  moment (0.3 s), visible for at least the last 2 s
+- Text per platform (see CTA Best Practices): YouTube "Watch Now" / "Katso nyt"; Reels and TikTok
+  "Link in Bio" / "Linkki biossa"; Meta "Learn More" / "Lue lisää" or "Shop Now" / "Osta nyt";
+  `--cta` overrides
 
 ---
 
@@ -361,7 +427,7 @@ Pattern interrupts stop the scroll. The viewer's thumb was moving — your ad ma
 - Username + music: top 150px
 - Caption area: bottom 300px
 - Engagement buttons (like/comment/share/bookmark): right 100px, centered vertically
-- Effective content safe zone: **980x1270**, centered with 50px left margin, 100px right margin
+- Effective content safe zone: **930x1470** at x 50–980, y 150–1620 (50px left margin, 100px right margin, top 150px, bottom 300px)
 - Stitchable content should leave a natural break point in first 5s
 
 ### Meta Feed — 1:1 (1080x1080)
@@ -373,3 +439,31 @@ Pattern interrupts stop the scroll. The viewer's thumb was moving — your ad ma
 - Takes up more feed real estate than 1:1 — higher engagement
 - Safe zone: center 960x1200
 - Bottom CTA button area: reserve bottom 100px for native ad button
+
+---
+
+## Reframe Commands
+
+The crop goes first in the platform pass, then captions and overlays (SKILL.md Step 4). Encode every
+output with `-c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -ar 48000
+-movflags +faststart` (CRF 18 because platforms re-encode).
+
+**Anchor.** Face-anchored when a face is found: SKILL.md Step 4 runs /video-edit's `detect_faces.py`
+on the base cut into the run folder; take the median face centre `cx` = `x + w/2` (0–1) over the
+frames that have a face. Centre crop
+(`cx` = 0.5) for product shots, screen recordings and text-heavy content. The 20% padding around the
+face box is satisfied automatically when the crop is at least 1.2× the face width; otherwise centre on
+the face anyway.
+
+Crop x for a target width `cw` = `ih*R` (R = 9/16, 1 or 4/5), clamped to the frame:
+`min(max(cx*iw-cw/2,0),iw-cw)`. In a filter, escape the commas: `\,`.
+
+| Platform | Size | Filter (before captions/overlays) |
+|---|---|---|
+| YouTube 16:9 | 1920x1080 | `scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2` |
+| Reels / TikTok 9:16 | 1080x1920 | `crop=ih*9/16:ih:min(max(CX*iw-ih*9/32\,0)\,iw-ih*9/16):0,scale=1080:1920` |
+| Meta 1:1 | 1080x1080 | `crop=ih:ih:min(max(CX*iw-ih/2\,0)\,iw-ih):0,scale=1080:1080` |
+| Meta 4:5 | 1080x1350 | `crop=ih*4/5:ih:min(max(CX*iw-ih*2/5\,0)\,iw-ih*4/5):0,scale=1080:1350` |
+
+`CX` is the literal face centre (e.g. `0.62`). The crops assume a landscape source; for a portrait
+source, crop the height instead.

@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Extract face bounding boxes from video using mediapipe."""
+"""Extract face bounding boxes from video using mediapipe.
+
+Usage: detect_faces.py INPUT [OUTPUT_JSON]   (default output: ./video-work/face_data.json)
+"""
 import cv2
 import mediapipe as mp
 import json
 import sys
 
+if len(sys.argv) < 2:
+    sys.exit("usage: detect_faces.py INPUT [OUTPUT_JSON]")
 video_path = sys.argv[1]
+output_path = sys.argv[2] if len(sys.argv) > 2 else "./video-work/face_data.json"
 cap = cv2.VideoCapture(video_path)
+if not cap.isOpened():
+    sys.exit(f"cannot open video: {video_path}")
 fps = cap.get(cv2.CAP_PROP_FPS)
 width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
 height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -64,10 +72,11 @@ output = {
     "frames": face_data
 }
 
-with open("./video-work/face_data.json", "w") as f:
+with open(output_path, "w") as f:
     json.dump(output, f, indent=2)
 
 print(json.dumps({
+    "output": output_path,
     "frames_sampled": len(face_data),
     "faces_detected": sum(1 for f in face_data if f["face"]),
     "reference_face": reference_face is not None

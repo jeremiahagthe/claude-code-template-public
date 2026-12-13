@@ -1,462 +1,235 @@
 ---
 name: video-edit
 description: >
-  Automated video editing pipeline: probe/analyze, transcribe (faster-whisper local + OpenAI API fallback),
-  silence removal, intelligent zoom (mediapipe face detection), color correction, audio mastering (two-pass loudnorm).
-  Turns raw camera footage into a clean edit with word-level transcript. Use when someone says "video edit",
-  "clean up this video", "edit this footage", "process this video", or any variation of video editing.
-  Not for DaVinci Resolve timeline work (use the davinci-resolve MCP).
-allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion
+  Edits raw camera or screen footage into a clean cut: word-level transcript (faster-whisper, OpenAI
+  API fallback), silence removal, face-tracked zoom on emphasis, warm colour correction and two-pass
+  loudness mastering, adapted to talking-head, screen-recording or mixed content. Use when someone says
+  "edit this video", "clean up this footage", "cut the silences", "process this recording", "video
+  edit", or hands over a raw .mp4/.mov to tidy up. First step of the long-form pipeline. Not for
+  describing or summarizing a video (use video-analyze), motion-graphics overlays (video-animate), ad
+  cuts (video-ad), compositing the upload-ready file (video-finalize), or DaVinci Resolve timeline work.
+allowed-tools: Read, Write, Glob, Grep, AskUserQuestion, Bash(ffmpeg *), Bash(ffprobe *), Bash(mkdir *)
 ---
 
 # /video-edit — Automated Video Editing Pipeline
 
-**Input:** Raw MP4/MOV file(s) in current directory
-**Output:** `./video-work/edited.mp4` + `./video-work/transcript.json`
+Pipeline: **video-edit** → video-animate → video-finalize; video-ad cuts ads from this skill's output;
+video-analyze stands alone.
 
-Execute all 7 steps sequentially. Stop on any failure and report the exact error.
+**Input:** a raw MP4/MOV. **Output:** `./video-work/edited.mp4` + `./video-work/transcript.json`
+(word-level, on the edited timeline). Run the steps in order; on any failure stop and report the exact
+ffmpeg/Python stderr.
 
----
+Shell variables don't persist between Bash calls. `$INPUT_FILE`, `$PY`, `${LUFS}` and the like below
+are placeholders: write the literal values into every command (or re-declare them in the same call).
+Brace variables inside filter strings (`${LUFS}`): zsh reads an unbraced `$VAR:l…` as a modifier.
 
-## Pre-flight: Identify Input File
+## Reference files
 
-1. User may specify a filename. If not, scan the current directory for `.mp4` and `.mov` files.
-2. If multiple files found, ask the user which one to process.
-3. Store the absolute path as `$INPUT_FILE` for all subsequent steps.
+- [ffmpeg-chains.md](ffmpeg-chains.md): every filter chain, parameter by parameter, and why
+- [content-detection.md](content-detection.md): content-type thresholds, zoom keyword rules, mixed content
+- `${CLAUDE_SKILL_DIR}/scripts/`: `detect_content.py`, `transcribe.py`, `parse_silence.py`,
+  `remap_timestamps.py`, `detect_faces.py`, `zoom_plan.py`. Run them with `"$PY"`; they read and
+  write `./video-work/`
 
-## Pre-flight: Parse Flag Overrides
+## Step 0: Pre-flight
 
-Supported flags (user passes inline or you ask):
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--lang` | `auto` | Force language: `en`, `fi` |
-| `--api` | `false` | Force OpenAI Whisper API instead of local |
-| `--silence-threshold` | `-30` | dB threshold for silence detection |
-| `--min-gap` | `0.5` | Minimum silence duration in seconds |
-| `--pause` | `0.15` | Natural pause padding (lead/tail) in seconds |
-| `--no-zoom` | `false` | Skip intelligent zoom |
-| `--no-color` | `false` | Skip color correction |
-| `--no-audio-master` | `false` | Skip audio mastering (normalize only) |
+1. **Config.** Read `${CLAUDE_SKILL_DIR}/../video-config.json` with the Read tool; `$CFG` = that path.
+   `$PY` = its `python_venv` resolved against the config's folder; the default is
+   `${CLAUDE_SKILL_DIR}/../video-venv/bin/python3`.
+2. **Dependencies.** Run `ffmpeg -version` and `ffprobe -version`; if either is missing, stop:
+   `brew install ffmpeg` (macOS) or `apt install ffmpeg` (Linux). Then run
+   `"$PY" -c "import faster_whisper, mediapipe, cv2"`. If that fails, create the venv once (needs `uv`;
+   never `pip install` into the system Python, which PEP 668 refuses):
+   ```bash
+   uv venv --python <python_version> "<config folder>/video-venv"
+   uv pip install --python "<config folder>/video-venv/bin/python3" <every entry of python_packages>
+   ```
+   Keep the exact pins from the config. `mediapipe==0.10.21` is the last release whose wheel ships the
+   `mp.solutions` face detector the scripts use, and it has no wheels past Python 3.12.
+3. **Input.** Use the file the user names; otherwise list `.mp4`/`.mov` in the current directory and ask
+   if there are several. Store the absolute path as `$INPUT_FILE`.
+4. **Flags** (inline from the user, defaults from the config):
 
-The three silence defaults come from `silence_removal` in `~/.claude/skills/video-config.json`
-(`threshold_db`, `min_gap_s`, `natural_pause_s`). Keep `--pause` under half of `--min-gap`: lead + tail
-padding wider than the shortest cut silence makes neighbouring segments overlap and repeat audio.
+   | Flag | Default | Effect |
+   |---|---|---|
+   | `--lang en\|fi` | `default_language` (`auto`) | Force the transcription language |
+   | `--api` | off | Use the OpenAI Whisper API instead of local |
+   | `--silence-threshold` | `silence_removal.threshold_db` (-30) | dB below which audio counts as silence |
+   | `--min-gap` | `silence_removal.min_gap_s` (0.5) | Shortest silence that gets cut, seconds |
+   | `--pause` | `silence_removal.natural_pause_s` (0.15) | Padding kept at each side of a cut, seconds |
+   | `--no-zoom` / `--no-color` | off | Skip Step 4 / Step 5 |
+   | `--no-audio-master` | off | Normalize only (no EQ/compression) in Step 6 |
 
-## Pre-flight: Working Directory Setup
+   Keep `--pause` under half of `--min-gap`: padding wider than the shortest cut makes neighbouring
+   segments overlap and repeat audio.
+5. **Work folder.** If `./video-work/` exists, ask: overwrite, rename to `video-work-{YYYYMMDD-HHmmss}/`
+   (default), or cancel. Then `mkdir -p ./video-work`.
+6. **Disk space.** Check `df -h .`; warn if free space is under 3× the input file size.
 
-1. Check if `./video-work/` exists in the current directory.
-2. If it exists, ask the user: "Previous video-work/ found. Overwrite, rename to video-work-{timestamp}/, or cancel?"
-   - Default action: rename previous to `video-work-{YYYYMMDD-HHmmss}/` and create fresh `./video-work/`.
-3. Create `./video-work/` directory.
-
-## Pre-flight: Dependency Check
-
-Check that ALL required tools are available. Run these checks:
-
-```bash
-# Required (hard fail if missing)
-ffmpeg -version 2>/dev/null | head -1
-ffprobe -version 2>/dev/null | head -1
-
-# Python: the shared venv named by python_venv in video-config.json
-PY=$(python3 -c "import json,os; print(os.path.expanduser(json.load(open(os.path.expanduser('~/.claude/skills/video-config.json')))['python_venv']))")
-"$PY" -c "import faster_whisper, mediapipe, cv2" && echo "venv OK"
-```
-
-If `ffmpeg` or `ffprobe` are not installed, STOP and tell the user to install them (`brew install ffmpeg` on macOS).
-
-If the venv check fails, the venv doesn't exist yet. Don't `pip3 install` into the system Python
-(Homebrew's Python refuses it, PEP 668). Create the venv once:
-```bash
-uv venv --python 3.12 ~/.claude/skills/video-venv && uv pip install --python ~/.claude/skills/video-venv/bin/python3 faster-whisper mediapipe opencv-python
-```
-All Python below runs as `"$PY"`.
-
----
-
-## Step 1: Probe & Analyze
-
-Run ffprobe to extract source metadata:
+## Step 1: Probe and detect content type
 
 ```bash
 ffprobe -v quiet -print_format json -show_format -show_streams "$INPUT_FILE"
 ```
-
-Extract and store these values:
-- `WIDTH`, `HEIGHT` — video resolution
-- `FPS` — frame rate (as fraction, e.g., 30000/1001)
-- `DURATION` — total duration in seconds
-- `CODEC_VIDEO` — video codec (h264, hevc, etc.)
-- `CODEC_AUDIO` — audio codec (aac, etc.)
-- `AUDIO_CHANNELS` — number of audio channels
-- `SAMPLE_RATE` — audio sample rate
-
-Report these to the user in a summary table.
-
-### Content Type Detection
-
-Detect the content type to control downstream behavior. The script samples 30 frames evenly and
-measures the face ratio (mediapipe) and static ratio (histogram correlation); thresholds are in
-`content-detection.md`:
+Store `WIDTH`, `HEIGHT`, `FPS` (the `r_frame_rate` fraction, e.g. `30000/1001`), `DURATION`, video and
+audio codecs, channels and sample rate; show them as a table. Then:
 
 ```bash
-"$PY" ~/.claude/skills/video-edit/scripts/detect_content.py "$INPUT_FILE"
+"$PY" "${CLAUDE_SKILL_DIR}/scripts/detect_content.py" "$INPUT_FILE"
+```
+It prints `content_type` (`talking_head` | `screen_recording` | `mixed`), `face_ratio` and
+`static_ratio`. Store `$CONTENT_TYPE` and report all three. This decides Steps 4–6:
+
+| Content type | Zoom | Color | Audio |
+|---|---|---|---|
+| talking_head | 3 levels | Full chain | Full mastering |
+| screen_recording | Skip | Skip (keeps UI colours exact) | Normalize only |
+| mixed | Only where a face is detected | Full chain; skip if `static_ratio` > 0.5 | Full mastering |
+
+Silence removal always runs.
+
+## Step 2: Transcribe
+
+Local (default): `medium` model, CPU int8, word timestamps, VAD filter. The model (~1.5 GB) downloads on
+first run; warn that this takes a few minutes.
+```bash
+"$PY" "${CLAUDE_SKILL_DIR}/scripts/transcribe.py" "$INPUT_FILE" "$LANG_FLAG"   # auto|en|fi → ./video-work/transcript.json
 ```
 
-Parse the JSON output. Store `$CONTENT_TYPE`.
-
-Report: "Detected content type: {talking_head|screen_recording|mixed} (face ratio: X, static ratio: Y)"
-
----
-
-## Step 2: Transcription
-
-### Local (faster-whisper) — default
-
-Word-level timestamps, VAD filter, `medium` model on CPU (int8); writes `./video-work/transcript.json`:
-
+API fallback (local failed, or `--api`). The key comes from `OPENAI_API_KEY` in the environment, never
+from the config; if unset, ask the user to export it. This uploads the audio to OpenAI and is billed.
 ```bash
-"$PY" ~/.claude/skills/video-edit/scripts/transcribe.py "$INPUT_FILE" "$LANG_FLAG"
-```
-
-The `medium` model is ~1GB and will be downloaded on first run. Warn the user this may take a few minutes.
-
-### Fallback: OpenAI Whisper API
-
-If local fails OR `--api` flag was passed:
-
-1. The key is read from the `OPENAI_API_KEY` environment variable (never stored in the config).
-2. If it's unset, ask the user to export it (`export OPENAI_API_KEY=…`, or `set -a && source .env && set +a`).
-3. Extract audio first: `ffmpeg -i "$INPUT_FILE" -vn -acodec pcm_s16le -ar 16000 -ac 1 ./video-work/audio.wav`
-4. Call the API:
-```bash
+ffmpeg -i "$INPUT_FILE" -vn -acodec pcm_s16le -ar 16000 -ac 1 ./video-work/audio.wav
 curl -s https://api.openai.com/v1/audio/transcriptions \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
-  -F file=@./video-work/audio.wav \
-  -F model=whisper-1 \
-  -F response_format=verbose_json \
-  -F 'timestamp_granularities[]=word' \
-  -F 'timestamp_granularities[]=segment'
+  -F file=@./video-work/audio.wav -F model=whisper-1 -F response_format=verbose_json \
+  -F 'timestamp_granularities[]=word' -F 'timestamp_granularities[]=segment' \
+  -o ./video-work/api_transcript.json
 ```
-5. Transform API response into the same transcript.json format as the local version.
+Convert it to the local format: `segments[]` of `{start, end, text, words[]}`, each top-level `words`
+entry (`word`, `start`, `end`) placed in the segment whose range contains its start.
 
-### Verify Transcript
+Check that `transcript.json` has segments; report "Transcribed {N} segments in {language}".
 
-- Read `./video-work/transcript.json` and confirm it has segments.
-- Report: "Transcribed {N} segments in {language}, duration: {duration}s"
-
----
-
-## Step 3: Silence Removal
-
-This is a multi-step scripted process. Execute each sub-step carefully.
-
-### Step 3.1: Detect Silence
+## Step 3: Remove silences
 
 ```bash
-ffmpeg -i "$INPUT_FILE" -af "silencedetect=noise=${SILENCE_THRESHOLD}dB:d=${MIN_GAP}" -f null - 2>&1 | grep "silence_"
+ffmpeg -i "$INPUT_FILE" -af "silencedetect=noise=${SILENCE_THRESHOLD}dB:d=${MIN_GAP}" -f null - 2>&1 \
+  | grep "silence_" \
+  | "$PY" "${CLAUDE_SKILL_DIR}/scripts/parse_silence.py" "$PAUSE_PAD" "$DURATION" "$INPUT_FILE"
 ```
-
-Default values (config `silence_removal`): `SILENCE_THRESHOLD=-30`, `MIN_GAP=0.5`, `PAUSE_PAD=0.15`.
-
-### Step 3.2: Parse Silence Ranges
-
-Parse the stderr output. Each silence event appears as a pair of lines:
-```
-[silencedetect @ ...] silence_start: 5.234
-[silencedetect @ ...] silence_end: 7.891 | silence_duration: 2.657
-```
-
-`scripts/parse_silence.py` pairs them into `(silence_start, silence_end)` ranges, keeps the speech
-between them padded by `PAUSE_PAD` at each end, and writes `./video-work/segments.txt` (concat demuxer)
-and `./video-work/segment_map.json`. Pipe the silencedetect output into it:
-```bash
-ffmpeg -i "$INPUT_FILE" -af "silencedetect=noise=${SILENCE_THRESHOLD}dB:d=${MIN_GAP}" -f null - 2>&1 | \
-  grep "silence_" | \
-  "$PY" ~/.claude/skills/video-edit/scripts/parse_silence.py "$PAUSE_PAD" "$DURATION" "$INPUT_FILE"
-```
-
-### Step 3.3: Re-encode via Concat Demuxer
-
+This writes `segments.txt` (concat demuxer list) and `segment_map.json`; 0 silences gives one segment
+spanning the whole file, so warn "no silence detected" and carry on. Re-encode (stream copy glitches
+on non-keyframe cut points):
 ```bash
 ffmpeg -f concat -safe 0 -i ./video-work/segments.txt \
-  -c:v libx264 -preset medium -crf 18 \
-  -c:a aac -b:a 192k \
-  -movflags +faststart \
+  -c:v libx264 -preset medium -crf 18 -c:a aac -b:a 192k -movflags +faststart \
   ./video-work/silence_removed.mp4
+"$PY" "${CLAUDE_SKILL_DIR}/scripts/remap_timestamps.py"   # transcript.json → post-cut timeline
 ```
+Report "Cut {removed_duration}s of silence ({total_silences} gaps). New duration: {new}s".
+`$CURRENT_VIDEO` = `./video-work/silence_removed.mp4`.
 
-This preserves A/V sync because the concat demuxer handles both streams together.
+## Step 4: Intelligent zoom
 
-### Step 3.4: Update Transcript Timestamps
+Skip if `$CONTENT_TYPE` is `screen_recording` or `--no-zoom` was passed.
 
-Remap all timestamps in `transcript.json` to the new post-cut timeline (reads `segment_map.json`):
+1. Face boxes, ~4 samples/s, on the cut video → `./video-work/face_data.json`:
+   ```bash
+   "$PY" "${CLAUDE_SKILL_DIR}/scripts/detect_faces.py" ./video-work/silence_removed.mp4
+   ```
+   0 faces detected: treat the video as `screen_recording`, skip zoom (and Step 5), and say so.
+2. Zoom plan + filter. Levels come from the config `zoom` block (normal 1.0, `punched_in_scale` 1.3 for
+   emphasis words and questions, `tight_scale` 1.5 for "!" and superlatives); holds stay between 1.5 s
+   and `max_hold_s` (7 s); each change eases over 2 frames; mixed content zooms only where a face is
+   seen. Rules and keyword lists: [content-detection.md](content-detection.md).
+   ```bash
+   "$PY" "${CLAUDE_SKILL_DIR}/scripts/zoom_plan.py" "$CFG" "$CONTENT_TYPE" "$FPS"
+   ```
+   It writes `zoom_plan.json` and `zoom_filter.txt` (`fps` + `zoompan`, face-centred) and prints the
+   number of zoom changes.
+3. Apply:
+   ```bash
+   ffmpeg -i ./video-work/silence_removed.mp4 -vf "$(cat ./video-work/zoom_filter.txt)" \
+     -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart ./video-work/zoomed.mp4
+   ```
+   `$CURRENT_VIDEO` = `./video-work/zoomed.mp4`.
 
-```bash
-"$PY" ~/.claude/skills/video-edit/scripts/remap_timestamps.py
-```
+## Step 5: Color correction
 
-Report: "Silence removal: cut {removed_duration}s of silence ({total_silences} gaps). New duration: {new_duration}s"
-
----
-
-## Step 4: Intelligent Zoom
-
-**SKIP this step entirely if:**
-- `$CONTENT_TYPE` is `screen_recording`
-- `--no-zoom` flag was passed
-
-### Step 4.1: Face Detection & Coordinate Extraction
-
-Extract face bounding boxes (~4 samples per second, first face with confidence > 0.8 becomes the
-reference) into `./video-work/face_data.json`. Run against the silence-removed video:
-```bash
-"$PY" ~/.claude/skills/video-edit/scripts/detect_faces.py ./video-work/silence_removed.mp4
-```
-
-### Step 4.2: Transcript-Driven Zoom Classification
-
-Read `./video-work/transcript.json` and classify each segment into a zoom level:
-
-**Classification rules (applied per transcript segment):**
-
-| Zoom Level | Scale | Trigger Keywords/Patterns |
-|---|---|---|
-| Normal (100%) | Full frame, chest up | Default for all factual statements |
-| Punched-in (130%) | Face + shoulders | "important", "key", "critical", "note that", "remember", "huomaa", "tärkeää", "muista", emphasis markers |
-| Tight (150%) | Face only | "!" or a superlative from the keyword list ("best", "worst", "incredible", "amazing", "paras", "huonoin"; full list in `content-detection.md`) |
-
-**Additional rules:**
-- Maximum hold at any zoom level: 7 seconds. After 7s, switch to a different level.
-- Minimum hold: 1.5 seconds (avoid jarring rapid changes).
-- Default to Normal when no keywords match.
-- For `mixed` content type, only apply zoom to segments where face is detected.
-
-Write a Python script that:
-1. Reads `transcript.json` and `face_data.json`
-2. Classifies each segment
-3. Outputs `./video-work/zoom_plan.json` with entries like:
-```json
-[
-  {"start": 0.0, "end": 5.2, "zoom": 1.0, "label": "normal"},
-  {"start": 5.2, "end": 9.8, "zoom": 1.3, "label": "punched_in"},
-  {"start": 9.8, "end": 14.1, "zoom": 1.5, "label": "tight"}
-]
-```
-
-### Step 4.3: Generate Zoom Filter
-
-Convert the zoom plan into an ffmpeg `zoompan` + `crop` filter chain. Write a Python script that reads `zoom_plan.json` and `face_data.json` to produce the filter string.
-
-The approach:
-- Use `crop` filter with expressions that change over time based on the zoom plan
-- Center crop on the detected face position (from `face_data.json`)
-- Apply 2-frame ease transitions between zoom levels using linear interpolation
-- Output resolution must match original (`$WIDTH` x `$HEIGHT`)
-
-Example filter pattern:
-```
-crop=iw/{zoom}:ih/{zoom}:(iw-iw/{zoom})/2+{x_offset}:(ih-ih/{zoom})/2+{y_offset},scale={WIDTH}:{HEIGHT}
-```
-
-The script generates the complete filter string and writes it to `./video-work/zoom_filter.txt`.
-
-Apply the zoom:
-```bash
-ZOOM_FILTER=$(cat ./video-work/zoom_filter.txt)
-ffmpeg -i ./video-work/silence_removed.mp4 \
-  -vf "$ZOOM_FILTER" \
-  -c:v libx264 -preset medium -crf 18 \
-  -c:a copy \
-  -movflags +faststart \
-  ./video-work/zoomed.mp4
-```
-
-If zoom was applied, the current working file is now `./video-work/zoomed.mp4`. If skipped, it remains `./video-work/silence_removed.mp4`. Track this as `$CURRENT_VIDEO`.
-
----
-
-## Step 5: Color Correction
-
-**SKIP this step entirely if:**
-- `$CONTENT_TYPE` is `screen_recording` (preserves UI color accuracy)
-- `--no-color` flag was passed
-
-Apply the color correction filter chain:
-
+Skip for `screen_recording`, for `mixed` with `static_ratio` > 0.5, or with `--no-color`.
 ```bash
 ffmpeg -i "$CURRENT_VIDEO" \
-  -vf "colorbalance=rs=0.05:bs=-0.05,curves=preset=lighter:master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1',eq=brightness=0.05" \
-  -c:v libx264 -preset medium -crf 18 \
-  -c:a copy \
-  -movflags +faststart \
-  ./video-work/color_corrected.mp4
+  -vf "colorbalance=rs=0.05:bs=-0.05,curves=master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1',eq=brightness=0.05" \
+  -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart ./video-work/color_corrected.mp4
+```
+Warm shift, gentle S-curve, small brightness lift. `$CURRENT_VIDEO` = `./video-work/color_corrected.mp4`.
+
+## Step 6: Audio mastering (two-pass loudnorm)
+
+Targets: `audio_mastering` in the config → `LUFS` (`target_lufs`), `TP` (`true_peak`), `LRA` (`lra`).
+`$CHAIN` is the processing before loudnorm: empty for normalize-only (screen recordings,
+`--no-audio-master`), otherwise:
+```
+highpass=f=80,lowpass=f=14000,equalizer=f=3000:t=q:w=1:g=3,equalizer=f=200:t=q:w=1:g=2,deesser=i=0.4,acompressor=threshold=0.089:ratio=3:attack=5:release=50,
 ```
 
-**Filter explanation:**
-- `colorbalance=rs=0.05:bs=-0.05` — warm shift: slight red shadow boost, slight blue shadow reduction
-- `curves=preset=lighter:master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1'` — gentle S-curve contrast
-- `eq=brightness=0.05` — subtle brightness lift
-
-Update `$CURRENT_VIDEO` to `./video-work/color_corrected.mp4`.
-
----
-
-## Step 6: Audio Mastering
-
-Two-pass loudnorm process for broadcast-quality audio.
-
-**For screen recordings:** Skip EQ/compression, only do two-pass loudnorm (normalization).
-
-Targets come from `audio_mastering` in `~/.claude/skills/video-config.json` (integrated LUFS,
-true peak dBTP, LRA). Brace the variables in filter strings (`${LUFS}`); zsh reads `$VAR:l…` as a modifier:
+**Pass 1, measure.** Save stderr and pull out the last JSON block:
 ```bash
-read LUFS TP LRA < <(python3 -c "import json,os; a=json.load(open(os.path.expanduser('~/.claude/skills/video-config.json')))['audio_mastering']; print(a['target_lufs'], a['true_peak'], a['lra'])")
+ffmpeg -hide_banner -i "$CURRENT_VIDEO" -af "${CHAIN}loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
+  -f null - 2> ./video-work/loudnorm_pass1.txt
 ```
+Read `input_i`, `input_tp`, `input_lra`, `input_thresh` and `target_offset`. If there is no JSON block,
+re-run pass 1 once; if it fails again, skip mastering, copy `$CURRENT_VIDEO` to `edited.mp4`, and warn.
 
-### Pass 1: Measure + Process
-
-**Full mastering (talking head / mixed):**
+**Pass 2, apply.** Measured values go back in; `linear=true` makes it a clean gain change:
 ```bash
-ffmpeg -i "$CURRENT_VIDEO" -af \
-  "highpass=f=80,lowpass=f=14000,equalizer=f=3000:t=q:w=1:g=3,equalizer=f=200:t=q:w=1:g=2,deesser=i=0.4:m=s:f=0.5,acompressor=threshold=0.089:ratio=3:attack=5:release=50,loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
-  -f null - 2>&1
+ffmpeg -i "$CURRENT_VIDEO" -af "${CHAIN}loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:measured_i=${input_i}:measured_tp=${input_tp}:measured_lra=${input_lra}:measured_thresh=${input_thresh}:offset=${target_offset}:linear=true" \
+  -c:v copy -c:a aac -b:a 192k -ar 48000 -movflags +faststart ./video-work/edited.mp4
 ```
+Video is stream-copied; audio must be re-encoded (a filtered stream can't be copied).
 
-**Normalize only (screen recording):**
-```bash
-ffmpeg -i "$CURRENT_VIDEO" -af \
-  "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
-  -f null - 2>&1
-```
+## Step 7: Verify, fix, report
 
-**Parse the JSON output from stderr.** The loudnorm filter prints a JSON block at the end:
-```json
-{
-    "input_i" : "-24.50",
-    "input_tp" : "-3.21",
-    "input_lra" : "8.34",
-    "input_thresh" : "-35.00",
-    "output_i" : "-14.00",
-    "output_tp" : "-1.00",
-    "output_lra" : "8.34",
-    "output_thresh" : "-24.50",
-    "normalization_type" : "dynamic",
-    "target_offset" : "0.00"
-}
-```
-
-Extract: `input_i`, `input_tp`, `input_lra`, `input_thresh` (these are the measured values) and `target_offset`.
-
-### Pass 2: Apply with Measured Values
-
-**Full mastering:**
-```bash
-ffmpeg -i "$CURRENT_VIDEO" -af \
-  "highpass=f=80,lowpass=f=14000,equalizer=f=3000:t=q:w=1:g=3,equalizer=f=200:t=q:w=1:g=2,deesser=i=0.4:m=s:f=0.5,acompressor=threshold=0.089:ratio=3:attack=5:release=50,loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:measured_i=${input_i}:measured_tp=${input_tp}:measured_lra=${input_lra}:measured_thresh=${input_thresh}:offset=${target_offset}:linear=true" \
-  -c:v copy \
-  -movflags +faststart \
-  ./video-work/edited.mp4
-```
-
-**Normalize only:**
-```bash
-ffmpeg -i "$CURRENT_VIDEO" -af \
-  "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:measured_i=${input_i}:measured_tp=${input_tp}:measured_lra=${input_lra}:measured_thresh=${input_thresh}:offset=${target_offset}:linear=true" \
-  -c:v copy \
-  -movflags +faststart \
-  ./video-work/edited.mp4
-```
-
-**CRITICAL:** Pass 2 uses `-c:v copy` (no video re-encode) and feeds the measured values into `loudnorm` with `linear=true` for precise linear normalization. This is the final output.
-
----
-
-## Step 7: Content-Adaptive Behavior Summary
-
-This table governs which steps run based on detected content type:
-
-| Content Type | Zoom | Color | Audio | Silence Cut |
-|---|---|---|---|---|
-| **Talking head** | Full 3-level | Full chain | Full mastering (EQ + compress + 2-pass loudnorm) | Yes |
-| **Screen recording** | None | None (preserve UI colors) | Normalize only (2-pass loudnorm) | Yes |
-| **Mixed** | Per-segment (only where face detected) | Per-segment (only talking head segments) | Full mastering | Yes |
-
-For **mixed** content: the zoom and color steps should be applied selectively. In practice, if mixed is detected:
-1. Apply zoom only to segments where `face_data.json` shows face detections
-2. Apply color correction to the full video (the warm shift is subtle enough not to harm screen content), OR skip if the static_ratio is > 0.5
-3. Always apply full audio mastering
-
----
-
-## Final Verification
-
-After producing `./video-work/edited.mp4`:
-
-1. **Probe the output:**
-```bash
-ffprobe -v quiet -print_format json -show_format -show_streams ./video-work/edited.mp4
-```
-2. **Verify duration** — should be shorter than input (silence removed).
-3. **Verify loudness:**
-```bash
-ffmpeg -i ./video-work/edited.mp4 -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" -f null - 2>&1
-```
-   Check that `input_i` (the file's measured loudness) is within `${LUFS}` ± 0.5 LU and `input_tp` ≤ `${TP}`.
-   `output_i` is what loudnorm *would* produce, so it always reads on target.
-4. **Verify transcript** — read `./video-work/transcript.json`, confirm it exists and has segments with remapped timestamps.
-
-### Report to User
-
-Print a summary:
-```
-=== Video Edit Complete ===
-Input:    {filename} ({original_duration}s, {resolution})
-Output:   ./video-work/edited.mp4 ({new_duration}s)
-Content:  {content_type}
-Language: {language}
-Silence:  Removed {removed_duration}s ({silence_count} gaps)
-Loudness: {input_i} LUFS, {input_tp} dBTP
-Zoom:     {applied|skipped} ({zoom_changes} changes)
-Color:    {applied|skipped}
-Audio:    {full_mastering|normalize_only}
-
-Transcript: ./video-work/transcript.json ({segment_count} segments)
-```
-
----
+1. Probe `./video-work/edited.mp4`. It must exist, be non-empty, and be shorter than the input (unless
+   no silence was cut). If not: report the ffmpeg stderr and keep every intermediate file.
+2. Loudness:
+   ```bash
+   ffmpeg -hide_banner -i ./video-work/edited.mp4 -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" -f null - 2>&1 | sed -n '/^{/,/^}/p'
+   ```
+   Pass: `input_i` within `${LUFS}` ± 0.5 LU and `input_tp` ≤ `${TP}`. (`output_i` is what loudnorm
+   *would* produce, so it always reads on target.) Fail: re-run Step 6 once from `$CURRENT_VIDEO`; if
+   it still fails, keep the file and report the measured values.
+3. `transcript.json` has segments, and the last segment ends within 1 s of the new duration.
+4. Report:
+   ```
+   === Video Edit Complete ===
+   Input:    {filename} ({original_duration}s, {resolution})
+   Output:   ./video-work/edited.mp4 ({new_duration}s)
+   Content:  {content_type}    Language: {language}
+   Silence:  removed {removed_duration}s ({silence_count} gaps)
+   Loudness: {input_i} LUFS, {input_tp} dBTP
+   Zoom:     {applied ({zoom_changes} changes)|skipped}    Color: {applied|skipped}
+   Audio:    {full_mastering|normalize_only}
+   Transcript: ./video-work/transcript.json ({segment_count} segments)
+   Next: /video-animate for overlays, or /video-ad for ad cuts
+   ```
 
 ## Cleanup
 
-Remove intermediate files if everything succeeded:
-- `./video-work/silence_removed.mp4` (if zoom was applied)
-- `./video-work/zoomed.mp4` (if color was applied)
-- `./video-work/color_corrected.mp4` (intermediate before audio master)
-- `./video-work/audio.wav` (if API fallback was used)
-- Keep: `edited.mp4`, `transcript.json`, `face_data.json`, `zoom_plan.json`, `segment_map.json`
+Ask "Clean up intermediate files? (Y/n)", default yes. Remove `silence_removed.mp4`, `zoomed.mp4`,
+`color_corrected.mp4`, `audio.wav`, `loudnorm_pass1.txt`. Keep `edited.mp4`, `transcript.json`,
+`face_data.json`, `zoom_plan.json`, `segment_map.json`. Never delete anything after a failed step.
 
-Ask user: "Clean up intermediate files? (Y/n)" — default Yes.
-
----
-
-## Error Recovery
+## Errors
 
 | Error | Action |
 |---|---|
-| ffmpeg not found | Tell user: `brew install ffmpeg` (macOS) or `apt install ffmpeg` (Linux) |
-| faster-whisper download fails | Fall back to OpenAI API; needs `OPENAI_API_KEY` exported |
-| mediapipe face detection returns 0 faces | Treat as screen_recording; skip zoom |
-| Silence removal produces 0 segments | Skip silence removal; warn user "no silence detected" |
-| Audio mastering pass 1 JSON parse fails | Re-run pass 1; if fails again, skip mastering and warn |
-| Output file is 0 bytes or missing | Report error with full ffmpeg stderr; do NOT clean up intermediates |
-| Disk space insufficient | Check available space before starting; warn if < 3x input file size |
-
----
-
-## Reference Files
-
-- `~/.claude/skills/video-edit/scripts/` — `detect_content.py`, `transcribe.py`, `parse_silence.py`,
-  `remap_timestamps.py`, `detect_faces.py` (run with `"$PY"`; they write into `./video-work/`)
-- `~/.claude/skills/video-edit/ffmpeg-chains.md` — exact ffmpeg filter chains
-- `~/.claude/skills/video-edit/content-detection.md` — content type detection details
-- `~/.claude/skills/video-config.json` — shared config: `python_venv`, silence defaults, loudness targets, brand
+| ffmpeg/ffprobe missing | Stop: `brew install ffmpeg` (macOS) or `apt install ffmpeg` (Linux) |
+| `import mediapipe` / `mp.solutions` fails | The venv has a different mediapipe; recreate it with the pinned `python_packages` |
+| faster-whisper download or run fails | API fallback; needs `OPENAI_API_KEY` exported |
+| 0 faces detected | Treat as `screen_recording`; skip zoom and color |
+| 0 silences detected | Continue with the single full-length segment; warn "no silence detected" |
+| Loudnorm JSON missing twice | Skip mastering; warn |
+| Output missing or 0 bytes | Report full ffmpeg stderr; keep intermediates |

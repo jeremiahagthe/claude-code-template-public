@@ -1,5 +1,7 @@
 {
-  "python_venv": "~/.claude/skills/video-venv/bin/python3",
+  "python_venv": "video-venv/bin/python3",
+  "python_version": "3.12",
+  "python_packages": ["faster-whisper==1.2.1", "mediapipe==0.10.21", "opencv-contrib-python==4.11.0.86"],
   "brand": {
     "heading_font": "DM Serif Display",
     "body_font": "DM Sans",

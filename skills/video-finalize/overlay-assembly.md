@@ -3,6 +3,18 @@
 Technical reference for programmatically generating the ffmpeg `filter_complex`
 chain used by `/video-finalize`. All commands here are production-tested patterns.
 
+## Contents
+- [Concepts](#concepts): input indexing, alpha decoding, timing, labels
+- [Scale Guards](#scale-guards)
+- [eof_action Usage](#eof_action-usage)
+- [Overlay Compositing Chain](#overlay-compositing-chain)
+- [B-roll Insertion](#b-roll-insertion): overlay with alpha fades
+- [Complete Example: 3 Overlays + 1 B-roll Clip](#complete-example-3-overlays--1-b-roll-clip)
+- [B-roll Library](#b-roll-library): folder layout, `broll-index.json`, matching rules
+- [Chapter Markers](#chapter-markers)
+- [Loudness Verification](#loudness-verification)
+- [Troubleshooting](#troubleshooting)
+
 ---
 
 ## Concepts
@@ -29,8 +41,7 @@ time with `setpts` (`PTS-STARTPTS+{START}/TB`), or it plays out while disabled a
 ### Label Convention
 - `[ovK]` — scaled overlay K (ready for compositing)
 - `[tmpK]` — intermediate result after compositing overlay K
-- `[brK]` — scaled B-roll clip K
-- `[btmpK]` — intermediate result after B-roll insertion K
+- `[brK]` — scaled B-roll clip K (its composite also outputs `[tmpK]`: one chain, numbered in timeline order)
 - `[final_video]` — the last label in the chain, used in `-map`
 
 ---
@@ -134,50 +145,11 @@ filter_complex = ";\n".join(filters)
 
 ---
 
-## B-roll Insertion with Crossfade (xfade)
+## B-roll Insertion
 
-B-roll clips replace the base video for a window of time, with smooth 0.5s
-crossfade transitions in and out. This uses ffmpeg's `xfade` filter.
-
-### Strategy
-B-roll insertion is more complex than overlay compositing because it replaces
-rather than layers. The approach:
-
-1. Split the base video into segments around each B-roll insertion point
-2. Trim each B-roll clip to the desired duration
-3. Use `xfade` to crossfade between segments
-
-### xfade Syntax
-```
-[segment_a][segment_b]xfade=transition=fade:duration=0.5:offset={OFFSET}[result];
-```
-
-- `transition=fade` — simple fade (other options: `wipeleft`, `slideright`, `dissolve`, etc.)
-- `duration=0.5` — crossfade length in seconds
-- `offset={OFFSET}` — time in `segment_a` where the transition begins (= segment_a duration - 0.5)
-
-### B-roll Trim + Scale
-```
-[K:v]trim=start=0:end={BROLL_DUR},setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}[brK];
-```
-
-- `trim` — extract the portion of the B-roll clip to use
-- `setpts=PTS-STARTPTS` — reset timestamps to start from 0 (required after trim)
-- Scale + crop to match base dimensions
-
-### Simplified Approach (Recommended)
-For simplicity and reliability, use the overlay method for B-roll too — overlay
-the B-roll at full opacity for its duration window. This avoids the complexity
-of splitting and re-joining the base video:
-
-```
-[K:v]trim=start=0:end={BROLL_DUR},setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},format=yuva420p,setpts=PTS+{BR_START}/TB[brK];
-[{prev}][brK]overlay=enable='between(t,{BR_START},{BR_END})':eof_action=pass[btmpK];
-```
-
-**Fades for overlay-based B-roll:**
-When using overlay compositing for B-roll (not xfade), the B-roll needs alpha to
-fade in/out. Convert to yuva420p first, then use alpha-channel fading:
+B-roll replaces the base picture for its window (3–5 s). It is composited like an overlay, at full
+opacity with 0.5 s alpha fades in and out, so the base video never has to be split and re-joined and
+its duration can't change:
 
 ```
 [K:v]trim=start=0:end={BROLL_DUR},setpts=PTS-STARTPTS,
@@ -187,12 +159,19 @@ fade in/out. Convert to yuva420p first, then use alpha-channel fading:
   fade=t=in:st=0:d=0.5:alpha=1,
   fade=t=out:st={BROLL_DUR_MINUS_05}:d=0.5:alpha=1,
   setpts=PTS+{BR_START}/TB[brK];
+[{prev}][brK]overlay=enable='between(t,{BR_START},{BR_END})':eof_action=pass[tmpK];
 ```
 
-- `format=yuva420p` — add alpha channel
-- `colorchannelmixer=aa=1` — set alpha to fully opaque
-- `fade=...alpha=1` — fade the alpha channel (1 = affect alpha, 0 = affect luma)
-- `setpts=PTS+{BR_START}/TB` — last, after the fades (their `st` counts from the clip's own 0)
+- `trim` + `setpts=PTS-STARTPTS`: take the first `{BROLL_DUR}` seconds and restart timestamps at 0
+- `force_original_aspect_ratio=increase` + `crop`: cover the frame, centre-crop the excess
+- `format=yuva420p` + `colorchannelmixer=aa=1`: add an alpha channel, fully opaque
+- `fade=…:alpha=1`: fade the alpha channel, not the picture (`st` counts from the clip's own 0)
+- `setpts=PTS+{BR_START}/TB`: last, after the fades, moves the clip to its window
+- B-roll clips are opaque: no decoder flag before their `-i`
+
+Not used: `xfade`. It joins two streams end to end, so it needs the base split into segments around
+every insertion and re-joined, and each transition shortens the result by its duration unless the
+segments are padded.
 
 ---
 
@@ -230,9 +209,10 @@ ffmpeg \
   -c:v libx264 -preset medium -crf 18 \
   -c:a copy \
   -movflags +faststart \
-  -y ./video-work/final.mp4 \
-  2>&1 | tee ./video-work/ffmpeg-assembly.log
+  -y ./video-work/assembled.mp4 \
+  2> ./video-work/ffmpeg-assembly.log
 ```
+Redirecting stderr to the log (no `| tee`) keeps ffmpeg's own exit status as the command's status.
 
 ### Key Points in This Example
 
@@ -263,21 +243,99 @@ ffmpeg \
 
 ---
 
-## Loudness Measurement Verification
+## B-roll Library
 
-After assembly, verify the final audio meets the delivery target in
-`~/.claude/skills/video-config.json` → `audio_mastering` (`target_lufs`, `true_peak`, `lra`):
-```bash
-read LUFS TP LRA < <(python3 -c "import json,os; a=json.load(open(os.path.expanduser('~/.claude/skills/video-config.json')))['audio_mastering']; print(a['target_lufs'], a['true_peak'], a['lra'])")
+The library lives at `broll_library` from `video-config.json` (default `~/Videos/broll/`). B-roll
+matching runs only when `broll-index.json` exists there; without it, skip B-roll (it is optional, not
+an error).
+
 ```
-Brace the variables (`${LUFS}`) in filter strings: in zsh an unbraced `$VAR:l…` is read as a
+~/Videos/broll/
+├── broll-index.json       # tag index (required for matching)
+├── tech/
+│   ├── coding-screen-01.mp4
+│   └── typing-keyboard-01.mp4
+├── business/
+│   ├── meeting-01.mp4
+│   └── whiteboard-01.mp4
+├── product/
+│   └── app-demo-01.mp4
+└── lifestyle/
+    ├── coffee-desk-01.mp4
+    └── walking-01.mp4
+```
+
+`broll-index.json` maps paths relative to the library to tags:
+```json
+{
+  "tech/coding-screen-01.mp4": ["coding", "programming", "developer", "screen", "terminal"],
+  "tech/typing-keyboard-01.mp4": ["typing", "keyboard", "work", "computer"],
+  "business/meeting-01.mp4": ["meeting", "team", "office", "collaboration"],
+  "business/whiteboard-01.mp4": ["planning", "strategy", "whiteboard", "ideas"],
+  "product/app-demo-01.mp4": ["app", "demo", "product", "software", "ui"],
+  "lifestyle/coffee-desk-01.mp4": ["morning", "routine", "workspace", "creative"],
+  "lifestyle/walking-01.mp4": ["nature", "thinking", "break", "outdoor"]
+}
+```
+
+### Matching
+1. Insertion points: talking-head stretches over 15 s with no overlay; topic shifts between
+   transcript segments; abstract concepts ("growth", "process", "system", "workflow", "strategy")
+   that benefit from a visual metaphor.
+2. Take 3–5 keywords from the transcript text around each point.
+3. Score every clip by tag overlap with those keywords; pick the highest, minimum 1 shared tag.
+4. Window: 3–5 s during a natural pause or low-emphasis segment, at least 2 s from any overlay.
+5. Result: an ordered list of (clip path, start, duration), merged with the overlays by start time.
+
+---
+
+## Chapter Markers
+
+Only for videos over 5 minutes. Detect chapter starts in the transcript:
+1. Long pauses: gaps over 1.5 s between segments
+2. Topic-shift phrases: "now let's talk about", "moving on", "next", "siirrytään", "seuraavaksi"
+3. Aim for a chapter every 2–5 minutes (3–8 for a 10–20 minute video); the first starts at 0
+4. Name each chapter after the first sentence of its section
+
+`./video-work/chapters.ffmeta` (times in ms with `TIMEBASE=1/1000`; each chapter ends where the next
+starts, the last at the video's duration):
+```ini
+;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=45000
+title=Introduction
+
+[CHAPTER]
+TIMEBASE=1/1000
+START=45000
+END=120000
+title=Main Topic
+```
+
+Embed with `-map_chapters 1` and keep the base's global tags with `-map_metadata 0` (SKILL.md Step 5).
+`-map_metadata 1` would replace the global tags (title, description, date) with the chapter file's,
+which has none. Don't set `-metadata encoder=`: the MP4 muxer overwrites it with its own version.
+
+YouTube builds chapters from timestamps in the video description: the first must be `00:00`, at
+least three in ascending order, each chapter at least 10 s long. Offer the same list as description
+lines (`00:00 Introduction`) alongside the embedded markers.
+
+---
+
+## Loudness Verification
+
+After assembly, verify the audio meets the delivery target in `video-config.json` →
+`audio_mastering` (`target_lufs` → `LUFS`, `true_peak` → `TP`, `lra` → `LRA`; SKILL.md reads the
+config). Write the literal values into the commands. Brace the variables (`${LUFS}`) in filter strings: in zsh an unbraced `$VAR:l…` is read as a
 modifier and silently mangles the option.
 
 ### Measurement Command (pass 1)
 ```bash
-ffmpeg -hide_banner -i ./video-work/final.mp4 \
+ffmpeg -hide_banner -i ./video-work/assembled.mp4 \
   -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
-  -f null - 2>&1 | sed -n '/^{/,/^}/p' > ./video-work/loudnorm.json
+  -f null - 2>&1 | sed -n '/^{/,/^}/p'
 ```
 
 ### Parsing the Output
@@ -312,14 +370,12 @@ loudnorm options:
 - `input_thresh` → `measured_thresh`
 - `target_offset` → `offset`
 
-**Pass 2 — Linear correction:**
+**Pass 2 — Linear correction** (pass-1 values written in as literals):
 ```bash
-read I_IN TP_IN LRA_IN THR_IN OFFSET < <(python3 -c "import json; d=json.load(open('./video-work/loudnorm.json')); print(d['input_i'], d['input_tp'], d['input_lra'], d['input_thresh'], d['target_offset'])")
-
-ffmpeg -i ./video-work/final.mp4 \
+ffmpeg -i ./video-work/assembled.mp4 \
   -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:measured_i=${I_IN}:measured_tp=${TP_IN}:measured_lra=${LRA_IN}:measured_thresh=${THR_IN}:offset=${OFFSET}:linear=true" \
-  -c:v copy -c:a aac -b:a 192k \
-  -y ./video-work/final_corrected.mp4
+  -c:v copy -c:a aac -b:a 192k -ar 48000 \
+  -y ./video-work/loudness_fixed.mp4
 ```
 
 The `linear=true` flag ensures the normalization is a simple gain adjustment
@@ -328,7 +384,7 @@ The audio must be re-encoded in this pass: a filtered stream can't be stream-cop
 
 **Re-verify** after correction:
 ```bash
-ffmpeg -hide_banner -i ./video-work/final_corrected.mp4 \
+ffmpeg -hide_banner -i ./video-work/loudness_fixed.mp4 \
   -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
   -f null - 2>&1 | sed -n '/^{/,/^}/p'
 ```
@@ -373,10 +429,10 @@ If compositing >10 overlays causes memory issues, batch them:
 3. Continue until all overlays are applied
 
 ### Duration mismatch after assembly
-If final duration differs from base by >1s:
+If the assembled duration differs from the base by more than 1 s:
 ```bash
 ffprobe -v quiet -print_format json -show_format ./video-work/edited.mp4
-ffprobe -v quiet -print_format json -show_format ./video-work/final.mp4
+ffprobe -v quiet -print_format json -show_format ./video-work/assembled.mp4
 ```
 Compare `duration` fields. The overlay pipeline should not change duration.
 If it does, check for missing `eof_action=pass` or incorrect `enable` ranges.

@@ -1,89 +1,97 @@
 ---
 name: video-analyze
 description: >
-  Analyze video files by extracting frames + audio, transcribing speech, and feeding visuals to Claude's
-  vision for temporal understanding. Supports film analysis, content review, accessibility descriptions,
-  tutorial review, video summarization, and scene-level breakdowns. Use when someone says "analyze this video",
-  "what happens in this video", "describe this video", "review this footage", "summarize this video",
-  "what's in this clip", or any request to understand, describe, or extract information from a video file
-  (mp4, mov, webm, mkv, avi). Also use when someone provides a video file and asks questions about its
-  visual or audio content — even if they don't explicitly say "analyze".
-allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion
+  Analyzes a video file by extracting frames and audio, transcribing speech, and reading the frames with
+  Claude's vision to describe what happens over time: summaries, scene-by-scene breakdowns, content
+  review, accessibility descriptions, tutorial review, film analysis, or a direct answer about a moment.
+  Use when someone says "analyze this video", "what happens in this video", "describe this video",
+  "review this footage", "summarize this video", "what's in this clip", or asks anything about the
+  picture or sound of an mp4, mov, webm, mkv or avi, even without saying "analyze". Read-only: writes
+  only ./video-analysis/. Not for editing or cutting footage (use video-edit), overlays (video-animate),
+  ad cuts (video-ad) or assembling a final upload (video-finalize).
+allowed-tools: Read, Write, Glob, Grep, AskUserQuestion, Bash(ffmpeg *), Bash(ffprobe *), Bash(mkdir *)
 ---
 
 # /video-analyze — Video Analysis Pipeline
 
-**Input:** Video file (mp4, mov, webm, mkv, avi)
-**Output:** `./video-analysis/analysis.json` + inline analysis response. Everything this skill writes
-goes under `./video-analysis/`; `./video-work/` belongs to /video-edit.
+Pipeline: video-edit → video-animate → video-finalize, with video-ad branching off the edit;
+**video-analyze** stands alone and changes no footage.
+
+**Input:** a video file (mp4, mov, webm, mkv, avi). **Output:** `./video-analysis/analysis.json` and an
+answer in chat. Everything this skill writes goes under `./video-analysis/`; `./video-work/` belongs
+to /video-edit.
+
+Shell variables don't persist between Bash calls: `$INPUT_FILE`, `$PY` and `$TS` below are
+placeholders for literal values.
 
 ## Pre-flight
 
-1. Use the file the user names; otherwise scan the current directory for video files and ask if there
+1. Use the file the user names; otherwise list video files in the current directory and ask if there
    are several. Store the absolute path as `$INPUT_FILE`.
 2. `mkdir -p ./video-analysis/frames`. For a *different* video than last time, empty `frames/` first.
-3. Dependencies (the Python venv is `python_venv` in `~/.claude/skills/video-config.json`):
+3. Dependencies. `ffmpeg -version` must work; if not, stop: `brew install ffmpeg` (macOS) or
+   `apt install ffmpeg` (Linux). Read `${CLAUDE_SKILL_DIR}/../video-config.json`; `$PY` = its
+   `python_venv` resolved against the config's folder (default
+   `${CLAUDE_SKILL_DIR}/../video-venv/bin/python3`). Check `"$PY" -c "import faster_whisper"`. If it
+   fails, create the venv once with `uv` (never `pip install` into the system Python):
+   `uv venv --python <python_version> "<config folder>/video-venv"`, then
+   `uv pip install --python "<config folder>/video-venv/bin/python3" <every entry of python_packages>`.
+   Without it, transcription uses the API fallback or is skipped, and you say so.
+4. Probe and report ("Found: example.mp4, 1920x1080, 24 fps, 3m42s, H.264 + AAC audio"):
+   ```bash
+   ffprobe -v quiet -print_format json -show_format -show_streams "$INPUT_FILE" > ./video-analysis/probe.json
+   ```
+
+## Analysis modes
+
+Infer the mode from the request or ask. Default: **overview** under 5 minutes, **targeted** for
+longer videos.
+
+| Mode | Frame sampling | Best for |
+|---|---|---|
+| Overview | 1 frame every 5 s + scene changes | Quick summary, short clips |
+| Detailed | 1 frame every 2 s + scene changes | Thorough content review |
+| Targeted | Scene changes + windows around requested timestamps | Specific moments, long videos |
+| Dense | 1 fps | Frame-by-frame, clips under 60 s only |
+
+Over 10 minutes, warn that detailed and dense produce many frames. Over 30 minutes, suggest targeted;
+a full analysis then uses overview at 1 frame per 10 s.
+
+## Step 1: Extract frames
+
+**Interval frames** (primary, always):
 ```bash
-ffmpeg -version > /dev/null 2>&1 || { echo "ERROR: ffmpeg not found. Install with: brew install ffmpeg"; exit 1; }
-PY=$(python3 -c "import json,os; print(os.path.expanduser(json.load(open(os.path.expanduser('~/.claude/skills/video-config.json')))['python_venv']))")
-"$PY" -c "import faster_whisper" || echo "WARNING: no video venv; transcription will use the API fallback or be skipped"
+ffmpeg -i "$INPUT_FILE" -vf "fps=1/5" ./video-analysis/frames/interval_%04d.jpg   # overview (1/2 detailed, 1 dense, 1/10 long)
 ```
-   Missing venv: create it with the `uv venv …` command in /video-edit's pre-flight.
-4. Probe and report ("Found: example.mp4, 1920x1080, 24fps, 3m42s, H.264 + AAC audio"):
+
+**Scene changes** (supplementary). Files are numbered in order, matching the lines of `scene_times.txt`:
 ```bash
-ffprobe -v quiet -print_format json -show_format -show_streams "$INPUT_FILE" > ./video-analysis/probe.json
-```
-
-## Analysis Modes
-
-Infer from the prompt or ask. Default: **overview** under 5 minutes, **targeted** for longer videos.
-
-| Mode | Frame Sampling | Best For |
-|------|---------------|----------|
-| **Overview** | 1 frame every 5s + scene changes | Quick summary, short clips |
-| **Detailed** | 1 frame every 2s + scene changes | Thorough content review |
-| **Targeted** | Scene changes only + user-specified timestamps | Specific moments, long videos |
-| **Dense** | 1 fps | Frame-by-frame analysis, short clips only (<60s) |
-
-Over 10 minutes, warn that detailed/dense produce many frames. Over 30 minutes, suggest targeted; a full
-analysis uses overview at 1 frame per 10s.
-
-## Step 1: Extract Frames
-
-**Scene changes** (supplementary):
-```bash
-ffmpeg -i "$INPUT_FILE" -vf "select='gt(scene,0.3)',showinfo" -fps_mode vfr -frame_pts 1 \
+ffmpeg -i "$INPUT_FILE" -vf "select='gt(scene,0.3)',showinfo" -fps_mode vfr \
   ./video-analysis/frames/scene_%04d.jpg 2>&1 | grep "pts_time" > ./video-analysis/scene_times.txt
 ```
-The `scene` filter often finds nothing in slide decks, screen recordings, concat-built videos and slow
-fades. If it returns 0 frames, retry at `0.15`; if still 0, rely on interval frames. That is expected,
-not an error.
+Slide decks, screen recordings, concat-built videos and slow fades often give 0 scene frames. Retry at
+`0.15`; if still 0, rely on interval frames. That is expected, not an error.
 
-**Interval** (primary, always run):
+**Targeted:** a ±3 s window at 1 s steps around each requested timestamp `$TS` (whole seconds; round
+it), plus 1 frame per 5 s for context:
 ```bash
-ffmpeg -i "$INPUT_FILE" -vf "fps=1/5" ./video-analysis/frames/interval_%04d.jpg   # overview
-ffmpeg -i "$INPUT_FILE" -vf "fps=1/2" ./video-analysis/frames/interval_%04d.jpg   # detailed
-ffmpeg -i "$INPUT_FILE" -vf "fps=1" ./video-analysis/frames/interval_%04d.jpg     # dense
-```
-
-**Targeted:** a ±3s window at 1s steps around each requested timestamp, plus 1 frame per 5s for context:
-```bash
-for t in $(seq $((TS-3)) $((TS+3))); do
+for t in $(seq $((TS>3 ? TS-3 : 0)) $((TS+3))); do
   ffmpeg -ss ${t} -i "$INPUT_FILE" -frames:v 1 ./video-analysis/frames/target_${t}s.jpg 2>/dev/null
 done
 ```
 
-Timestamps come from filenames: `interval_NNNN.jpg` = `(N - 1) * interval_seconds`, `scene_NNNN.jpg` from
-`scene_times.txt`, `target_Ns.jpg` in the name. Report the count ("Extracted 47 frames (12 scene changes
-+ 35 interval samples)").
+Frame times: `interval_NNNN.jpg` = `(N − 1) × interval` seconds; `scene_NNNN.jpg` = the `pts_time` on line
+N of `scene_times.txt`; `target_Ns.jpg` = N seconds. Report the count ("Extracted 47 frames: 12 scene
+changes + 35 interval samples").
 
-## Step 2: Audio and Transcript
+## Step 2: Audio and transcript
 
 ```bash
 ffmpeg -i "$INPUT_FILE" -vn -acodec pcm_s16le -ar 16000 -ac 1 ./video-analysis/audio.wav 2>/dev/null
 ```
 No audio stream: skip transcription and note "no audio track".
 
+Local transcription (the small `base` model keeps analysis fast):
 ```bash
 "$PY" - <<'PYEOF'
 import json
@@ -104,27 +112,26 @@ print(json.dumps({"status": "ok", "language": info.language, "segments": len(res
 PYEOF
 ```
 
-Fallback when faster-whisper fails and `OPENAI_API_KEY` is set in the environment:
+Fallback when faster-whisper fails and `OPENAI_API_KEY` is set in the environment (uploads the audio to
+OpenAI; billed per minute):
 ```bash
 curl -s https://api.openai.com/v1/audio/transcriptions \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
-  -F file=@./video-analysis/audio.wav \
-  -F model=whisper-1 \
-  -F response_format=verbose_json \
-  -F 'timestamp_granularities[]=word' \
+  -F file=@./video-analysis/audio.wav -F model=whisper-1 -F response_format=verbose_json \
+  -F 'timestamp_granularities[]=word' -F 'timestamp_granularities[]=segment' \
   -o ./video-analysis/transcript.json
 ```
+The API returns `segments` and a separate top-level `words` list; read both.
 
-## Step 3: Read the Frames
+## Step 3: Read the frames
 
 Read frames with the Read tool: all at once under 2 minutes, batches of 15–20 up to 10 minutes, scene
-frames first beyond that. Note content, on-screen text, composition, camera, transitions, mood and how
+frames first beyond that. Note content, on-screen text, composition, camera, transitions, mood, and how
 the picture matches the transcript. Group near-identical frames into one scene with a time range.
 
 ## Step 4: Synthesize
 
 Write `./video-analysis/analysis.json`:
-
 ```json
 {
   "file": "example.mp4",
@@ -157,18 +164,20 @@ Write `./video-analysis/analysis.json`:
 }
 ```
 
-In targeted mode, lead the reply with `targeted_answer`. Otherwise match the ask: chronological summary,
-executive summary, accessibility description, content review, cinematography, key points, or a comparison
-(run the pipeline on each video).
+Before answering, check every scene and key moment against a frame or transcript line you actually
+read; drop or mark as uncertain anything you inferred. In targeted mode, lead the reply with
+`targeted_answer`. Otherwise match the ask: chronological summary, executive summary, accessibility
+description, content review, cinematography notes, key points, or a comparison (run the pipeline on
+each video).
 
 ## Cleanup
 
-Keep `analysis.json` and `transcript.json`; ask before deleting `frames/`; delete `audio.wav` unless
-wanted; never delete the source video.
+Keep `analysis.json` and `transcript.json`; ask before deleting `frames/`; delete `audio.wav` unless it
+is wanted; never delete the source video.
 
 ## Errors
 
-This table decides what happens; every skip is reported, never silent.
+Every skip is reported, never silent.
 
 | Failure | Action |
 |---|---|

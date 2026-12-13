@@ -1,322 +1,153 @@
 ---
 name: video-finalize
 description: >
-  Assembly pipeline: composites overlay WebMs + optional B-roll onto the edited
-  video, verifies loudness, embeds metadata & chapter markers, and outputs the
-  final YouTube-ready MP4. Use when someone says "video finalize", "finalize
-  video", "assemble final", "put it all together", or "build final video".
-allowed-tools:
-  - Bash
-  - Read
-  - Write
-  - Glob
-  - Grep
-  - AskUserQuestion
+  Assembles the upload-ready video: composites the transparent overlay WebMs from video-animate and
+  optional tagged B-roll onto the edited video, verifies loudness, embeds title, description and chapter
+  markers, and writes a single YouTube-ready MP4 (./video-work/final.mp4). Use when someone says
+  "video finalize", "finalize video", "assemble final", "put it all together", "build final video",
+  "add the overlays to the video" or "add chapters". Last step of the long-form pipeline. Not for
+  cutting or cleaning raw footage (use video-edit), rendering the overlays themselves (video-animate),
+  short ad cuts (video-ad), or describing a video (video-analyze).
+allowed-tools: Read, Write, Glob, Grep, AskUserQuestion, Bash(ffmpeg *), Bash(ffprobe *)
 ---
 
-# Video Finalize — Assembly Pipeline
+# /video-finalize — Assembly Pipeline
 
-Composites overlays and optional B-roll onto `edited.mp4`, producing a single
-`./video-work/final.mp4` ready for upload.
+Pipeline: video-edit → video-animate → **video-finalize**; video-ad branches off the edit;
+video-analyze stands alone.
 
-## Prerequisites
+Composites overlays and optional B-roll onto `./video-work/edited.mp4` and writes
+`./video-work/final.mp4`. Run the steps in order; on any failure stop and report.
 
-### Dependency Check (run first)
-```bash
-ffmpeg -version
-ffprobe -version
-```
-If either is missing, STOP and tell the user to install ffmpeg.
+Shell variables don't persist between Bash calls: `W`, `H`, `${LUFS}` and the like below are
+placeholders. Write literal values into every command. Brace variables inside filter strings.
 
-### Required Inputs
-- `./video-work/edited.mp4` — the base video (from /video-edit)
-- `./video-work/transcript.json` — word-level transcript with timestamps
+## Reference
 
-### Optional Inputs
-- `./video-work/overlays/*.webm` — transparent overlay clips (from /video-animate)
-- B-roll library at the path specified in `~/.claude/skills/video-config.json` (default: `~/Videos/broll/`)
-
----
-
-## Pipeline
-
-Execute these steps in order. Stop on any failure and report the error.
-
-### Step 1: Inventory Check
-
-1. Verify `./video-work/edited.mp4` exists. If not, STOP: "Run /video-edit first."
-2. Probe the base video:
-   ```bash
-   ffprobe -v quiet -print_format json -show_format -show_streams ./video-work/edited.mp4
-   ```
-   Extract and store: width (`W`), height (`H`), fps, duration, codec, audio channels.
-3. Scan `./video-work/overlays/` for `.webm` files. Parse timestamp from filename convention:
-   - Pattern: `NNN_name_TIMEs.webm` where TIME is the start time in seconds
-   - Example: `001_counter_12.5s.webm` → starts at 12.5s
-   - Sort by start time ascending
-4. Read `./video-work/transcript.json` for B-roll matching and chapter markers.
-5. Check if B-roll library exists:
-   ```bash
-   BROLL_PATH=$(cat ~/.claude/skills/video-config.json 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin).get('broll_library','~/Videos/broll/'))" 2>/dev/null || echo "~/Videos/broll/")
-   BROLL_PATH="${BROLL_PATH/#\~/$HOME}"
-   ```
-   If the path exists AND contains `broll-index.json`, B-roll matching is available.
-6. Report inventory to user:
-   - Base video: resolution, duration, codec
-   - Overlays found: count + list with timestamps
-   - B-roll: available / not available
-
-### Step 2: B-roll Matching (skip if no library)
-
-Only run if `broll-index.json` exists at the B-roll library path.
-
-#### 2a. Identify Insertion Points
-Read the transcript and find opportunities:
-- **Long talking-head stretches:** >15s without an overlay already placed
-- **Topic transitions:** shifts in subject matter between transcript segments
-- **Abstract concepts:** words like "growth", "process", "system", "workflow", "strategy" that benefit from visual metaphor
-
-#### 2b. Match Against Index
-Read `broll-index.json`:
-```json
-{
-  "tech/coding-screen-01.mp4": ["coding", "programming", "screen"],
-  "business/meeting-01.mp4": ["meeting", "team", "office"]
-}
-```
-
-For each insertion point:
-1. Extract 3-5 keywords from the surrounding transcript text
-2. Score each B-roll clip by tag overlap with those keywords
-3. Pick the best match (highest overlap score, minimum 1 matching tag)
-4. Assign a 3-5s window during a natural pause or low-emphasis segment
-5. Avoid placing B-roll within 2s of any overlay
-
-#### 2c. Build B-roll List
-Store as an ordered list of `(file_path, start_time, duration)` tuples for Step 3.
-
-### Step 3: Build ffmpeg Overlay Command
-
-Generate the ffmpeg command programmatically. See `overlay-assembly.md` for the
-complete technical reference on filter_complex construction.
-
-#### 3a. Collect All Visual Layers
-Merge overlays and B-roll into a single ordered list by start time:
-- Overlays: from `./video-work/overlays/*.webm` (transparent, composited ON TOP)
-- B-roll: from B-roll library (opaque, REPLACES base video during its window)
-
-#### 3b. Determine Overlay Durations
-For each overlay WebM, probe its duration:
-```bash
-ffprobe -v quiet -print_format json -show_format overlays/001_counter_12.5s.webm
-```
-End time = start_time + probed_duration.
-
-#### 3c. Generate the Filter Chain
-Build the full command following this structure:
-
-**Input declarations (N+1 inputs):**
-```bash
-ffmpeg \
-  -i ./video-work/edited.mp4 \
-  -c:v libvpx-vp9 -i ./video-work/overlays/001_counter_12.5s.webm \
-  -c:v libvpx-vp9 -i ./video-work/overlays/002_flowchart_45.2s.webm \
-  ...
-```
-`-c:v libvpx-vp9` before each overlay `-i` is mandatory: ffmpeg's native VP9 decoder
-drops the alpha channel, so transparent areas render black. /video-animate renders VP9;
-use `-c:v libvpx` for a VP8 file.
-
-**Filter complex — overlay compositing:**
-For each overlay input `[K:v]` (K = 1-based input index):
-```
-[K:v]setpts=PTS-STARTPTS+{START}/TB,scale={W}:{H}:force_original_aspect_ratio=decrease,format=yuva420p,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x00000000[ovK];
-[prevLabel][ovK]overlay=enable='between(t,{START},{END})':eof_action=pass[tmpK];
-```
-Where `prevLabel` is `[0:v]` for the first overlay, then `[tmpK-1]` for subsequent ones.
-`setpts` moves the overlay's first frame to `{START}`. Without it the overlay plays from
-t=0 while disabled and has ended before its window opens, so it never shows.
-
-**Filter complex — B-roll insertion (if any):**
-B-roll clips are composited as full-frame replacements with crossfade transitions.
-Each B-roll clip gets a trim + scale + overlay chain, shifted to its start time like
-the overlays (see `overlay-assembly.md`). Use 0.5s crossfade via
-the `xfade` filter for smooth transitions in and out.
-
-**Output mapping:**
-```
--map "[final_video]" -map 0:a -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart
-```
-Audio always comes from the base video (`0:a`), stream-copied: /video-edit already mastered it.
-
-#### 3d. Handle Edge Cases
-- **Zero overlays + zero B-roll:** Just copy the file:
-  ```bash
-  cp ./video-work/edited.mp4 ./video-work/final.mp4
-  ```
-- **Overlapping overlays:** If two overlays share a time range, stack them
-  (both get composited; the later one renders on top).
-- **B-roll + overlay at same time:** B-roll goes UNDER overlay (B-roll replaces
-  base, overlay composites on top of the replaced frame).
-
-#### 3e. Execute
-Run the generated command. Use `-y` to overwrite. Pipe stderr to a log file:
-```bash
-ffmpeg [full command] -y ./video-work/final.mp4 2>&1 | tee ./video-work/ffmpeg-assembly.log
-```
-If ffmpeg fails, read the log and diagnose. Common issues:
-- Resolution mismatch → scale guards should prevent this
-- Codec incompatibility → ensure WebM inputs are decoded with `-c:v libvpx-vp9` (alpha)
-- Memory issues → suggest reducing concurrent overlay count
-
-### Step 4: Loudness Verification
-
-Targets come from `audio_mastering` in `~/.claude/skills/video-config.json`
-(integrated LUFS, true peak dBTP, LRA):
-```bash
-read LUFS TP LRA < <(python3 -c "import json,os; a=json.load(open(os.path.expanduser('~/.claude/skills/video-config.json')))['audio_mastering']; print(a['target_lufs'], a['true_peak'], a['lra'])")
-```
-
-**Measure final loudness:**
-```bash
-ffmpeg -hide_banner -i ./video-work/final.mp4 -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" -f null - 2>&1 | sed -n '/^{/,/^}/p' > ./video-work/loudnorm.json
-```
-
-Read `input_i` and `input_tp` from the JSON. Accept if `input_i` is within `${LUFS}` ± 0.5 LU
-and `input_tp` ≤ `${TP}`.
-
-**If out of range:** apply a corrective pass, feeding the measured `input_*` values back as
-`measured_*` and `target_offset` as `offset`:
-```bash
-read I_IN TP_IN LRA_IN THR_IN OFFSET < <(python3 -c "import json; d=json.load(open('./video-work/loudnorm.json')); print(d['input_i'], d['input_tp'], d['input_lra'], d['input_thresh'], d['target_offset'])")
-
-ffmpeg -i ./video-work/final.mp4 -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:measured_i=${I_IN}:measured_tp=${TP_IN}:measured_lra=${LRA_IN}:measured_thresh=${THR_IN}:offset=${OFFSET}:linear=true" -c:v copy -c:a aac -b:a 192k -y ./video-work/final_corrected.mp4
-mv ./video-work/final_corrected.mp4 ./video-work/final.mp4
-```
-This pass must re-encode the audio (`-c:a aac`): a filtered stream can't be stream-copied.
-
-**Re-verify** after correction. If still out of range, warn user but do not loop.
-
-### Step 5: Metadata Embedding
-
-#### 5a. Basic Metadata
-```bash
-ffmpeg -i ./video-work/final.mp4 \
-  -c copy \
-  -metadata title="[VIDEO TITLE — ask user or leave placeholder]" \
-  -metadata description="[DESCRIPTION — ask user or leave placeholder]" \
-  -metadata date="$(date +%Y-%m-%d)" \
-  -metadata encoder="Claude Code Video Pipeline" \
-  -y ./video-work/final_meta.mp4
-mv ./video-work/final_meta.mp4 ./video-work/final.mp4
-```
-
-Ask the user for title and description. If they decline, use placeholders that
-remind them to fill in later.
-
-#### 5b. Chapter Markers (videos > 5 minutes only)
-Read the transcript and identify major topic shifts. Build an ffmetadata file:
-
-```ini
-;FFMETADATA1
-[CHAPTER]
-TIMEBASE=1/1000
-START=0
-END=45000
-title=Introduction
-
-[CHAPTER]
-TIMEBASE=1/1000
-START=45000
-END=120000
-title=Main Topic
-
-[CHAPTER]
-TIMEBASE=1/1000
-START=120000
-END=300000
-title=Deep Dive
-```
-
-Apply:
-```bash
-ffmpeg -i ./video-work/final.mp4 -i ./video-work/chapters.ffmeta \
-  -map_metadata 1 -c copy -y ./video-work/final_chapters.mp4
-mv ./video-work/final_chapters.mp4 ./video-work/final.mp4
-```
-
-Chapter detection strategy:
-1. Scan transcript for long pauses (>1.5s gaps between segments)
-2. Look for topic-shift phrases: "now let's talk about", "moving on", "next",
-   "siirrytään", "seuraavaksi"
-3. Aim for chapters every 2-5 minutes (3-8 chapters for a typical 10-20min video)
-4. Name chapters based on the first sentence of each section
-
-### Step 6: Final Report
-
-Print a summary:
-```
---- VIDEO FINALIZE COMPLETE ---
-Output:    ./video-work/final.mp4
-Duration:  {duration}
-Resolution: {W}x{H}
-Codec:     H.264 + AAC
-Loudness:  {input_i} LUFS, {input_tp} dBTP (target: {LUFS} LUFS, TP ≤ {TP} dBTP)
-File size: {size_mb} MB
-Overlays:  {count} composited
-B-roll:    {count} clips inserted
-Chapters:  {count} markers embedded
-```
-
----
-
-## B-roll Library Convention
-
-The B-roll library lives at the path from `~/.claude/skills/video-config.json`
-(default: `~/Videos/broll/`).
-
-```
-~/Videos/broll/
-├── broll-index.json       # tag index (REQUIRED for matching)
-├── tech/
-│   ├── coding-screen-01.mp4
-│   └── typing-keyboard-01.mp4
-├── business/
-│   ├── meeting-01.mp4
-│   └── whiteboard-01.mp4
-├── product/
-│   └── app-demo-01.mp4
-└── lifestyle/
-    ├── coffee-desk-01.mp4
-    └── walking-01.mp4
-```
-
-`broll-index.json` format:
-```json
-{
-  "tech/coding-screen-01.mp4": ["coding", "programming", "developer", "screen", "terminal"],
-  "tech/typing-keyboard-01.mp4": ["typing", "keyboard", "work", "computer"],
-  "business/meeting-01.mp4": ["meeting", "team", "office", "collaboration"],
-  "business/whiteboard-01.mp4": ["planning", "strategy", "whiteboard", "ideas"],
-  "product/app-demo-01.mp4": ["app", "demo", "product", "software", "ui"],
-  "lifestyle/coffee-desk-01.mp4": ["morning", "routine", "workspace", "creative"],
-  "lifestyle/walking-01.mp4": ["nature", "thinking", "break", "outdoor"]
-}
-```
-
-If the library or index does not exist, skip B-roll entirely. Do NOT error.
-
----
+[overlay-assembly.md](overlay-assembly.md): filter_complex construction, alpha decoding, timing, scale
+guards, a complete worked example, B-roll library format and matching, chapter detection,
+loudness correction, troubleshooting. Read it before Step 3.
 
 ## Rules
 
-- **Copy audio, don't re-encode it** — `-c:a copy` in assembly and metadata steps. The one
-  exception is the Step 4 correction pass: loudnorm is a filter, so that pass must re-encode (AAC 192k)
-- **NEVER drop frames** — all filter chains must preserve frame count and duration
-- **Scale guards are mandatory** — every overlay input gets scaled to match base resolution before compositing
-- **eof_action=pass is mandatory** — prevents short overlay streams from terminating the encode
-- **Audio always from base** — overlays and B-roll are video-only; base audio track is sacrosanct
-- **Log everything** — save ffmpeg output to `./video-work/ffmpeg-assembly.log`
-- **Fail loud** — if ffmpeg exits non-zero, read the log, diagnose, and report to user
-- **Ask before overwriting** — if `./video-work/final.mp4` already exists, confirm with user
-- **Duration sanity** — final duration must be within 1s of base video duration (unless B-roll extends it, which it should NOT — B-roll replaces, never extends)
+- **Audio comes from the base video, stream-copied** (`-map 0:a -c:a copy`). /video-edit mastered it.
+  Only a loudness correction (Step 4) re-encodes it.
+- **Never change duration or drop frames.** B-roll replaces picture for its window; it never extends the
+  video.
+- **Every overlay input** gets `-c:v libvpx-vp9` before its `-i` (keeps alpha), a `setpts` shift to its
+  start time, a scale guard to `W`×`H`, and `eof_action=pass`.
+- **Fail loudly.** Non-zero ffmpeg exit: read `./video-work/ffmpeg-assembly.log`, diagnose, report.
+- **Ask before overwriting** an existing `./video-work/final.mp4`.
+
+## Step 0: Pre-flight
+
+1. `ffmpeg -version` and `ffprobe -version`; if either is missing, stop and ask the user to install
+   ffmpeg.
+2. `./video-work/edited.mp4` must exist; if not, stop: "Run /video-edit first."
+   `./video-work/transcript.json` is needed for B-roll matching and chapters.
+3. Read `${CLAUDE_SKILL_DIR}/../video-config.json` with the Read tool: `broll_library` (default
+   `~/Videos/broll/`) and `audio_mastering` → `LUFS` (`target_lufs`), `TP` (`true_peak`), `LRA` (`lra`).
+4. If `./video-work/final.mp4` exists, ask: overwrite or cancel.
+
+## Step 1: Inventory
+
+1. Probe the base:
+   ```bash
+   ffprobe -v quiet -print_format json -show_format -show_streams ./video-work/edited.mp4
+   ```
+   Store `W`, `H`, fps, duration, codecs.
+2. Overlays: every `./video-work/overlays/*.webm`, named `NNN_type_STARTs.webm` (e.g.
+   `001_counter_12.5s.webm` starts at 12.5 s). Probe each one's duration;
+   `END` = `START` + duration:
+   ```bash
+   ffprobe -v error -show_entries format=duration -of csv=p=0 ./video-work/overlays/001_counter_12.5s.webm
+   ```
+3. B-roll is available only if `<broll_library>/broll-index.json` exists. Otherwise skip B-roll
+   silently: it is optional.
+4. Report: base resolution and duration, overlays (file, start, end), B-roll available or not.
+
+## Step 2: B-roll matching (only with a library)
+
+Find insertion points in the transcript (talking-head stretches over 15 s with no overlay, topic
+changes, abstract concepts), score clips by tag overlap with 3–5 keywords from the surrounding text
+(at least 1 shared tag), and give each a 3–5 s window at a pause, at least 2 s from any overlay. Rules
+and index format: [overlay-assembly.md](overlay-assembly.md#b-roll-library). Show the picks
+(time, clip, matched tags) before assembling.
+
+## Step 3: Assemble
+
+Skip when there are no overlays and no B-roll: Step 4 and 5 then read `edited.mp4` directly.
+
+Build one ffmpeg command: base as input 0, then each overlay (with `-c:v libvpx-vp9`) and B-roll clip.
+Chain the layers **in timeline order**, each feeding the next:
+```
+[K:v]setpts=PTS-STARTPTS+{START}/TB,scale={W}:{H}:force_original_aspect_ratio=decrease,format=yuva420p,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x00000000[ovK];
+[{prev}][ovK]overlay=enable='between(t,{START},{END})':eof_action=pass[tmpK];
+```
+`{prev}` is `0:v` for the first layer; name the last output `[final_video]`. B-roll uses the opaque
+scale-and-crop chain with 0.5 s alpha fades, also as an overlay (see
+[overlay-assembly.md](overlay-assembly.md#b-roll-insertion)). Overlapping overlays stack (later on top);
+B-roll goes under any overlay in the same window.
+
+```bash
+ffmpeg -y -i ./video-work/edited.mp4 \
+  -c:v libvpx-vp9 -i ./video-work/overlays/001_counter_12.5s.webm \
+  -filter_complex "…" \
+  -map "[final_video]" -map 0:a -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart \
+  ./video-work/assembled.mp4 2> ./video-work/ffmpeg-assembly.log
+```
+The exit status is ffmpeg's own; the full log is in the file. Then check: `assembled.mp4` duration
+within 1 s of the base, `W`×`H` unchanged. Extract a frame from the middle of each overlay window and
+look at it with the Read tool: the overlay must be visible and its transparent areas must show the
+video, not black.
+```bash
+ffmpeg -y -ss 15.0 -i ./video-work/assembled.mp4 -frames:v 1 ./video-work/check_001.jpg
+```
+On a failed check, fix the chain (troubleshooting in overlay-assembly.md) and run Step 3 again once.
+
+## Step 4: Loudness check
+
+On `assembled.mp4` (or `edited.mp4` if Step 3 was skipped):
+```bash
+ffmpeg -hide_banner -i ./video-work/assembled.mp4 -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" -f null - 2>&1 | sed -n '/^{/,/^}/p'
+```
+Pass: `input_i` within `${LUFS}` ± 0.5 LU and `input_tp` ≤ `${TP}`. Since audio is copied from
+`edited.mp4`, this normally passes. If it fails, run one linear correction pass into
+`./video-work/loudness_fixed.mp4` (command in
+[overlay-assembly.md](overlay-assembly.md#loudness-verification)), measure again, and if it still fails
+keep the file and warn. Never loop.
+
+## Step 5: Metadata, chapters, final file
+
+1. Ask for title and description. If the user declines, use `[TITLE: fill in before upload]` and
+   `[DESCRIPTION: fill in before upload]`.
+2. Videos over 5 minutes: write `./video-work/chapters.ffmeta` from the transcript: 3–8 chapters,
+   one every 2–5 minutes, the first at 0, named after each section's first sentence. Detection rules and
+   file format: [overlay-assembly.md](overlay-assembly.md#chapter-markers).
+3. One stream-copy pass writes the final file (input = the latest of `loudness_fixed.mp4`,
+   `assembled.mp4`, `edited.mp4`):
+   ```bash
+   ffmpeg -y -i ./video-work/assembled.mp4 -i ./video-work/chapters.ffmeta \
+     -map 0 -map_metadata 0 -map_chapters 1 -c copy \
+     -metadata title="…" -metadata description="…" -metadata date="YYYY-MM-DD" \
+     -movflags +faststart ./video-work/final.mp4
+   ```
+   `date` = today. No chapters: drop the second `-i` and `-map_chapters 1`. Use `-map_chapters 1`, never
+   `-map_metadata 1`: that replaces the global tags with the chapter file's (empty) ones.
+4. Verify:
+   ```bash
+   ffprobe -v error -show_entries format=duration:format_tags=title,description,date -show_chapters -of json ./video-work/final.mp4
+   ```
+   Title, description and date present; chapter count as written; duration within 1 s of the base.
+
+## Step 6: Report
+
+```
+=== Video Finalize Complete ===
+Output:     ./video-work/final.mp4 ({size_mb} MB)
+Duration:   {duration}    Resolution: {W}x{H}    Codec: H.264 + AAC
+Loudness:   {input_i} LUFS, {input_tp} dBTP (target {LUFS} LUFS, TP ≤ {TP} dBTP)
+Overlays:   {count} composited    B-roll: {count} clips    Chapters: {count}
+```
+Then list any warnings (loudness, placeholders left in title or description). Ask before deleting the
+intermediates (`assembled.mp4`, `loudness_fixed.mp4`, `check_*.jpg`); keep the log.

@@ -1,7 +1,16 @@
 # Remotion Components Reference
 
-Complete source code for all motion graphics components.
-Located at `~/.claude/skills/video-animate/remotion/src/components/`.
+Complete source of the six overlay components. On first run, write each block to
+`src/components/<Name>.tsx` in the `remotion/` folder inside this skill's folder. Props are summarised
+in remotion-template.md → Component Interface Contract.
+
+## Contents
+- [AnimatedCounter.tsx](#animatedcountertsx): counts up to a number with unit and label (`counter`)
+- [Flowchart.tsx](#flowcharttsx): 2–8 connected step nodes, horizontal or vertical (`flowchart`)
+- [Comparison.tsx](#comparisontsx): two sides with bullet items and a VS badge (`comparison`)
+- [QuoteCard.tsx](#quotecardtsx): a key statement with emphasized words (`quote`)
+- [BulletList.tsx](#bulletlisttsx): staggered list of 2–8 items (`bulletlist`)
+- [SubtitleTrack.tsx](#subtitletracktsx): full-length word-highlighted subtitles (`subtitles`)
 
 ---
 

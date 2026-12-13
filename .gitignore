@@ -3,3 +3,7 @@ settings.local.json
 __pycache__/
 *.log
 logs/
+
+# Created when the video skills run from this checkout
+skills/video-venv/
+skills/video-animate/remotion/

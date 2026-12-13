@@ -1,7 +1,18 @@
 # Remotion Project Template
 
-Reference for scaffolding the Remotion project at
-`~/.claude/skills/video-animate/remotion/`.
+Files for scaffolding the Remotion project in the `remotion/` folder inside this skill's folder. Write
+each block to the path in its heading, relative to that folder.
+
+## Contents
+- [package.json](#packagejson): exact versions; every `@remotion/*` on the same version as `remotion`
+- [tsconfig.json](#tsconfigjson)
+- [remotion.config.ts](#remotionconfigts)
+- [src/index.ts](#srcindexts): entry point (`registerRoot`)
+- [src/fonts.ts](#srcfontsts): brand fonts from Google Fonts
+- [src/Root.tsx](#srcroottsx): shell plus the per-run generated pattern
+- [src/themes/dark.ts](#srcthemesdarkts) and [src/themes/light.ts](#srcthemeslightts)
+- [Component Interface Contract](#component-interface-contract): props of every component
+- [Project Structure Summary](#project-structure-summary)
 
 ---
 
@@ -113,8 +124,9 @@ A brand font that isn't on Google Fonts: put the file in `public/` and load it w
 
 ## src/Root.tsx
 
-The Root component registers all compositions. It is re-generated each run
-by the SKILL pipeline (Step 4) to include only the compositions needed.
+The Root component registers all compositions. SKILL.md Step 4 regenerates it each run with
+one `<Composition>` per approved moment. Composition ids may contain only letters, numbers and `-`
+(`001-counter`, never `001_counter`).
 
 **Shell (before any compositions are added):**
 
@@ -130,7 +142,7 @@ export const RemotionRoot: React.FC = () => {
     <>
       {/* Example (replaced by pipeline):
       <Composition
-        id="001_counter"
+        id="001-counter"
         component={Counter001}
         durationInFrames={165}
         fps={30}
@@ -157,7 +169,7 @@ export const RemotionRoot: React.FC = () => {
   return (
     <>
       <Composition
-        id="001_counter"
+        id="001-counter"
         component={AnimatedCounter}
         durationInFrames={165}
         fps={30}
@@ -171,7 +183,7 @@ export const RemotionRoot: React.FC = () => {
         }}
       />
       <Composition
-        id="002_flowchart"
+        id="002-flowchart"
         component={Flowchart}
         durationInFrames={210}
         fps={30}
@@ -188,7 +200,7 @@ export const RemotionRoot: React.FC = () => {
         }}
       />
       <Composition
-        id="003_subtitles"
+        id="003-subtitles"
         component={SubtitleTrack}
         durationInFrames={9000}
         fps={30}
@@ -196,7 +208,7 @@ export const RemotionRoot: React.FC = () => {
         height={1080}
         defaultProps={{
           segments: [],
-          keywords: ["important", "key"],
+          keywords: [],
           theme: darkTheme,
         }}
       />
@@ -204,6 +216,10 @@ export const RemotionRoot: React.FC = () => {
   );
 };
 ```
+
+The subtitle segments and keywords come in at render time with
+`--props=<absolute path to subtitle_props.json>`; input props override `defaultProps`, so Root.tsx
+stays small however long the transcript is.
 
 ---
 
@@ -380,7 +396,7 @@ interface SubtitleTrackProps {
 ## Project Structure Summary
 
 ```
-~/.claude/skills/video-animate/remotion/
+remotion/            (inside the skill folder)
 ├── package.json
 ├── tsconfig.json
 ├── remotion.config.ts
@@ -395,9 +411,7 @@ interface SubtitleTrackProps {
     │   ├── QuoteCard.tsx
     │   ├── BulletList.tsx
     │   └── SubtitleTrack.tsx
-    ├── themes/
-    │   ├── dark.ts
-    │   └── light.ts
-    └── compositions/
-        └── (generated per-run, one file per moment)
+    └── themes/
+        ├── dark.ts
+        └── light.ts
 ```

@@ -3,6 +3,14 @@
 Rules for detecting "show moments" in transcripts and mapping them to
 Remotion overlay components.
 
+## Contents
+- [Overview](#overview)
+- [Pattern matching rules](#pattern-matching-rules): stats → AnimatedCounter, process → Flowchart,
+  comparison → Comparison, quote → QuoteCard, list → BulletList, generic verbal cues, SubtitleTrack
+- [Detection algorithm](#detection-algorithm): overlap, gap and density limits
+- [Confidence scoring](#confidence-scoring): threshold 0.4
+- [Output format (moments.json)](#output-format-momentsjson): one example per type
+
 ---
 
 ## Overview

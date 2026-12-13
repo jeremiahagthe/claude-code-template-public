@@ -2,6 +2,14 @@
 
 Duration-specific templates for DR ad cuts. Each template maps transcript segments to time slots based on their DR role scores.
 
+## Contents
+- [15-Second Cut — "The Punch"](#15-second-cut--the-punch)
+- [30-Second Cut — "The Story Punch"](#30-second-cut--the-story-punch)
+- [60-Second Cut — "The Full Story"](#60-second-cut--the-full-story)
+- [Identifying Best Segments From Transcript](#identifying-best-segments-from-transcript): slot score weights, trimming and rejection rules
+- [Transition Types by Platform](#transition-types-by-platform)
+- [Duration Selection Guide](#duration-selection-guide)
+
 ---
 
 ## 15-Second Cut — "The Punch"
@@ -87,7 +95,7 @@ The sweet spot. Enough time to build a mini narrative arc, short enough to hold 
 - If source has a demo or screen recording, this is where it goes
 
 **CTA + URGENCY (25-30s):**
-- Same as 15s CTA section but with 5s instead of 5s (more breathing room)
+- Same 5s as the 15s CTA, but the viewer has more context by now, so it can open with a one-line urgency setup
 - Can include a brief urgency setup + CTA: "Only available this week. Click the link below."
 - Stack overlays: CTA button + urgency text + social proof (if available)
 - End frame holds for full 2s minimum with all CTA elements visible
@@ -233,7 +241,7 @@ CTAs need urgency to drive action. A proof-backed, attention-grabbing CTA is ide
 1. **Word-level precision:** Always cut at word boundaries using word timestamps from the transcript. Never cut mid-word.
 2. **Lead padding:** Add 80ms before the first word of a segment (avoids clipping the attack of the first consonant).
 3. **Tail padding:** Add 120ms after the last word (avoids cutting off natural word endings and room reverb).
-4. **Cross-segment splicing:** When joining non-adjacent segments, add a 2–4-frame audio crossfade to prevent audible clicks (at 30 fps: 67–133 ms).
+4. **Cross-segment splicing:** When joining non-adjacent segments, give each segment's audio a 2-frame fade in and out (`afade`, 0.067 s at 30 fps) to prevent audible clicks. Avoid `acrossfade` here: it overlaps the two clips, so the audio ends up shorter than the video and drifts out of sync over several splices.
 5. **Video crossfade:** For non-adjacent video splices, use a 2-frame dissolve (at 30fps = 66ms) if cuts feel jarring. Hard cut is preferred if the visual context is similar.
 6. **Sentence integrity:** Prefer complete sentences. If a segment must be trimmed mid-sentence, cut at a clause boundary (after a comma, dash, or natural pause).
 7. **Context independence:** Every segment in the ad must make sense without the segments that came before it in the original video. If a segment starts with "So as I mentioned..." or "Building on that...", it needs the intro trimmed or replaced.

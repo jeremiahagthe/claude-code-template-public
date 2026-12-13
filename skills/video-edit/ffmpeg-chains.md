@@ -1,33 +1,41 @@
 # ffmpeg Filter Chain Reference — /video-edit
 
-Quick-reference for all ffmpeg commands and filter chains used in the video-edit pipeline.
+Why each ffmpeg command in the pipeline looks the way it does. SKILL.md has the commands to run;
+`LUFS`, `TP` and `LRA` are the `audio_mastering` values from `video-config.json`.
+
+## Contents
+- [Silence detection](#silence-detection)
+- [Concat demuxer (silence removal)](#concat-demuxer-silence-removal)
+- [Zoom (zoompan)](#zoom-zoompan)
+- [Color correction](#color-correction)
+- [Audio mastering (two-pass loudnorm)](#audio-mastering-two-pass-loudnorm)
+- [Loudness verification](#loudness-verification)
+- [Probe one-liners](#probe-one-liners)
 
 ---
 
-## Silence Detection
+## Silence detection
 
 ```bash
-ffmpeg -i "$INPUT" \
-  -af "silencedetect=noise=-30dB:d=0.5" \
-  -f null - 2>&1 | grep "silence_"
+ffmpeg -i "$INPUT" -af "silencedetect=noise=-30dB:d=0.5" -f null - 2>&1 | grep "silence_"
 ```
 
-**Parameters:**
-- `noise=-30dB` — threshold below which audio is "silence" (override: `--silence-threshold`)
-- `d=0.5` — minimum silence duration in seconds (override: `--min-gap`)
+- `noise=-30dB`: level below which audio counts as silence (`--silence-threshold`)
+- `d=0.5`: shortest silence reported, seconds (`--min-gap`)
 
-**Output format (stderr):**
+stderr output, one pair per silence (a file that ends in silence gets its `silence_end` at EOF):
 ```
 [silencedetect @ 0x...] silence_start: 5.234
 [silencedetect @ 0x...] silence_end: 7.891 | silence_duration: 2.657
 ```
+`parse_silence.py` clamps a negative `silence_start` (audio pre-roll) to 0 and keeps no head segment
+when the file opens in silence.
 
 ---
 
-## Concat Demuxer (Silence Removal)
+## Concat demuxer (silence removal)
 
-### Segment File Format (`segments.txt`)
-
+`segments.txt`, written by `parse_silence.py`:
 ```
 file '/absolute/path/to/input.mp4'
 inpoint 0.000
@@ -36,96 +44,107 @@ outpoint 5.384
 file '/absolute/path/to/input.mp4'
 inpoint 7.741
 outpoint 15.200
-
-file '/absolute/path/to/input.mp4'
-inpoint 18.500
-outpoint 42.100
 ```
 
-**Rules:**
-- Same file repeated for each segment (we're cutting from one source)
-- `inpoint` = segment start time in seconds
-- `outpoint` = segment end time in seconds
-- Use absolute paths or `-safe 0` flag
-- Each segment gets `PAUSE_PAD` (0.15s default) added as lead/tail
-
-### Re-encode Command
+- One source file repeated per kept segment; `-safe 0` allows the absolute path
+- Each segment keeps `PAUSE_PAD` (0.15 s default) of the silence on both sides
 
 ```bash
 ffmpeg -f concat -safe 0 -i ./video-work/segments.txt \
-  -c:v libx264 -preset medium -crf 18 \
-  -c:a aac -b:a 192k \
-  -movflags +faststart \
+  -c:v libx264 -preset medium -crf 18 -c:a aac -b:a 192k -movflags +faststart \
   ./video-work/silence_removed.mp4
 ```
 
-**Why re-encode instead of `-c copy`:**
-- Concat demuxer with `inpoint`/`outpoint` on non-keyframe boundaries produces glitches with stream copy
-- Re-encode guarantees clean cuts and perfect A/V sync
-- `crf 18` is visually lossless for most content
-- `movflags +faststart` moves moov atom to beginning for streaming
+Why re-encode instead of `-c copy`: `inpoint`/`outpoint` rarely land on keyframes, and stream copy then
+glitches at the cuts. Re-encoding gives clean cuts and keeps A/V in sync (the demuxer cuts both
+streams together). CRF 18 is visually lossless for most content; `+faststart` moves the moov atom to
+the front for streaming.
 
 ---
 
-## Color Correction
+## Zoom (zoompan)
+
+`zoom_plan.py` writes the filter to `./video-work/zoom_filter.txt`:
+```
+fps={FPS},zoompan=z='{zoom(it)}':x='({cx(it)})*iw-iw/zoom/2':y='({cy(it)})*ih-ih/zoom/2':d=1:s={W}x{H}:fps={FPS}
+```
+
+- `zoom(it)`, `cx(it)`, `cy(it)` are flat sums of `gte(it,START)*lt(it,END)*VALUE` terms, one per plan
+  entry; a zoom change adds a 2-frame linear ramp term. `it` is the input timestamp in seconds.
+- `cx`, `cy` are the face centre (0–1) for the entry; zoompan clamps `x`/`y` to the frame, so a face
+  near an edge never reveals a border.
+- `d=1` emits exactly one output frame per input frame. `fps=` must be the source rate: zoompan's
+  default is 25. The leading `fps` filter makes variable-frame-rate input constant first, so the frame
+  count stays aligned with the audio.
+- `s={W}x{H}` keeps the source resolution.
+
+Why not `crop` with time expressions: crop evaluates `w`/`h` only at configuration (and on a command
+or input size change); only `x`/`y` are evaluated per frame. A `w` like
+`if(between(t,0,5),iw,iw/1.3)` is computed once with `t` = NAN and applies the last branch to the whole
+video. Use crop for a fixed zoom with a moving pan; use zoompan when the zoom level changes over time.
+
+Single static zoom, centred on a face at relative (`cx`, `cy`):
+```
+crop=iw/1.3:ih/1.3:min(max(cx*iw-iw/1.3/2\,0)\,iw-iw/1.3):min(max(cy*ih-ih/1.3/2\,0)\,ih-ih/1.3),scale={W}:{H}
+```
+
+---
+
+## Color correction
 
 ```bash
 ffmpeg -i "$INPUT" \
-  -vf "colorbalance=rs=0.05:bs=-0.05,curves=preset=lighter:master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1',eq=brightness=0.05" \
-  -c:v libx264 -preset medium -crf 18 \
-  -c:a copy \
-  -movflags +faststart \
-  "$OUTPUT"
+  -vf "colorbalance=rs=0.05:bs=-0.05,curves=master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1',eq=brightness=0.05" \
+  -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart "$OUTPUT"
 ```
 
-### Filter Breakdown
-
 | Filter | Parameters | Effect |
-|--------|-----------|--------|
-| `colorbalance` | `rs=0.05:bs=-0.05` | Warm shift: +5% red shadows, -5% blue shadows |
-| `curves` | `preset=lighter:master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1'` | Gentle S-curve contrast (lifts mids, deepens shadows slightly) |
-| `eq` | `brightness=0.05` | Subtle brightness lift (+5%) |
+|---|---|---|
+| `colorbalance` | `rs=0.05:bs=-0.05` | Warm shift: +5% red, -5% blue in the shadows |
+| `curves` | `master='0/0 0.25/0.20 0.5/0.52 0.75/0.82 1/1'` | Gentle S-curve: deeper shadows, lifted mids and highlights |
+| `eq` | `brightness=0.05` | Subtle brightness lift |
 
-**Curve control points explained:**
-- `0/0` — pure black stays black
-- `0.25/0.20` — shadows pulled down slightly (adds depth)
-- `0.5/0.52` — midtones lifted slightly (adds light)
-- `0.75/0.82` — highlights pushed up (adds brightness to upper mids)
-- `1/1` — pure white stays white
+Curve points: `0/0` and `1/1` keep black and white; `0.25/0.20` pulls shadows down; `0.5/0.52` lifts
+mids; `0.75/0.82` brightens upper mids. Don't add `preset=lighter`: `master` overrides it, so the
+output is identical.
 
-**When to skip:** Screen recordings — preserves UI color accuracy.
+Skip for screen recordings: UI colours must stay exact.
 
 ---
 
-## Audio Mastering (Two-Pass Loudnorm)
+## Audio mastering (two-pass loudnorm)
 
-Targets come from `audio_mastering` in `~/.claude/skills/video-config.json`. Brace the variables
-(`${LUFS}`) inside filter strings; zsh reads an unbraced `$VAR:l…` as a modifier.
-
-```bash
-read LUFS TP LRA < <(python3 -c "import json,os; a=json.load(open(os.path.expanduser('~/.claude/skills/video-config.json')))['audio_mastering']; print(a['target_lufs'], a['true_peak'], a['lra'])")
+Full chain (talking head, mixed), in this order:
 ```
-
-### Pass 1: Measurement (Full Mastering)
-
-```bash
-ffmpeg -i "$INPUT" -af \
-  "highpass=f=80,lowpass=f=14000,equalizer=f=3000:t=q:w=1:g=3,equalizer=f=200:t=q:w=1:g=2,deesser=i=0.4:m=s:f=0.5,acompressor=threshold=0.089:ratio=3:attack=5:release=50,loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
-  -f null - 2>&1
+highpass=f=80,lowpass=f=14000,equalizer=f=3000:t=q:w=1:g=3,equalizer=f=200:t=q:w=1:g=2,deesser=i=0.4,acompressor=threshold=0.089:ratio=3:attack=5:release=50,loudnorm=…
 ```
+Normalize only (screen recordings, `--no-audio-master`): `loudnorm=…` alone.
 
-### Pass 1: Measurement (Normalize Only — Screen Recording)
+| Filter | Parameters | Purpose |
+|---|---|---|
+| `highpass` | `f=80` | Remove rumble below 80 Hz |
+| `lowpass` | `f=14000` | Remove hiss above 14 kHz |
+| `equalizer` | `f=3000:t=q:w=1:g=3` | Presence: +3 dB at 3 kHz (vocal clarity) |
+| `equalizer` | `f=200:t=q:w=1:g=2` | Warmth: +2 dB at 200 Hz |
+| `deesser` | `i=0.4` | Sibilance reduction at intensity 0.4; `m` (treble ducking) and `f` (original frequency content kept) stay at their 0.5 defaults |
+| `acompressor` | `threshold=0.089:ratio=3:attack=5:release=50` | Compression; `threshold` is linear amplitude (0.089 ≈ -21 dBFS) |
+| `loudnorm` | `I=${LUFS}:TP=${TP}:LRA=${LRA}` | Integrated loudness, true peak, loudness range targets |
 
-```bash
-ffmpeg -i "$INPUT" -af \
-  "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
-  -f null - 2>&1
-```
+Notes:
+1. `deesser` options are numbers from 0 to 1 (`i`, `m`, `f`) plus output mode `s=i|o|e`. A letter in
+   `m` (`m=s`) is a parse error that fails the whole command.
+2. `deesser` is not `adeclick` (a click and pop remover).
+3. Filter order matters: EQ before compression so the compressor reacts to the equalized signal;
+   loudnorm last.
+4. Two passes: single-pass loudnorm runs in dynamic mode, which is less precise and can pump. Pass 2
+   with the measured values and `linear=true` applies one clean gain.
+5. Pass 2 stream-copies video (`-c:v copy`) and re-encodes audio with `-c:a aac -b:a 192k -ar 48000`:
+   a filtered stream can't be copied, and the explicit rate stops loudnorm's 192 kHz dynamic-mode
+   output from reaching the encoder.
 
-### Parsing Pass 1 JSON Output
+### Pass 1 output
 
-The `loudnorm` filter with `print_format=json` outputs a JSON block at the end of stderr:
-
+The JSON block at the end of stderr:
 ```json
 {
     "input_i" : "-24.50",
@@ -140,170 +159,35 @@ The `loudnorm` filter with `print_format=json` outputs a JSON block at the end o
     "target_offset" : "0.00"
 }
 ```
+Pass 2 options take: `input_i` → `measured_i`, `input_tp` → `measured_tp`, `input_lra` →
+`measured_lra`, `input_thresh` → `measured_thresh`, `target_offset` → `offset`.
 
-Extract these five values for pass 2:
-- `input_i` — measured integrated loudness
-- `input_tp` — measured true peak
-- `input_lra` — measured loudness range
-- `input_thresh` — measured threshold
-- `target_offset` — passed as `offset`
-
-**To extract in bash:**
+Extract it from a saved stderr file:
 ```bash
-# Capture stderr to file
-ffmpeg -i "$INPUT" -af "..." -f null - 2> ./video-work/loudnorm_pass1.txt
-
-# Extract JSON block (last 12 lines typically)
 python3 -c "
 import json, re, sys
-text = open('./video-work/loudnorm_pass1.txt').read()
-match = re.search(r'\{[^}]*input_i[^}]*\}', text, re.DOTALL)
-if match:
-    data = json.loads(match.group())
-    print(json.dumps(data))
-else:
-    sys.exit(1)
+m = re.search(r'\{[^}]*input_i[^}]*\}', open('./video-work/loudnorm_pass1.txt').read(), re.S)
+print(json.dumps(json.loads(m.group()))) if m else sys.exit('no loudnorm JSON in pass 1 output')
 "
 ```
 
-### Pass 2: Linear Normalization (Full Mastering)
+---
+
+## Loudness verification
 
 ```bash
-ffmpeg -i "$INPUT" -af \
-  "highpass=f=80,lowpass=f=14000,equalizer=f=3000:t=q:w=1:g=3,equalizer=f=200:t=q:w=1:g=2,deesser=i=0.4:m=s:f=0.5,acompressor=threshold=0.089:ratio=3:attack=5:release=50,loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:measured_i=${input_i}:measured_tp=${input_tp}:measured_lra=${input_lra}:measured_thresh=${input_thresh}:offset=${target_offset}:linear=true" \
-  -c:v copy \
-  -movflags +faststart \
-  "$OUTPUT"
+ffmpeg -hide_banner -i ./video-work/edited.mp4 -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" -f null - 2>&1 | sed -n '/^{/,/^}/p'
 ```
-
-### Pass 2: Linear Normalization (Normalize Only)
-
-```bash
-ffmpeg -i "$INPUT" -af \
-  "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:measured_i=${input_i}:measured_tp=${input_tp}:measured_lra=${input_lra}:measured_thresh=${input_thresh}:offset=${target_offset}:linear=true" \
-  -c:v copy \
-  -movflags +faststart \
-  "$OUTPUT"
-```
-
-### Audio Filter Chain Breakdown
-
-| Filter | Parameters | Purpose |
-|--------|-----------|---------|
-| `highpass` | `f=80` | Remove rumble/low-frequency noise below 80 Hz |
-| `lowpass` | `f=14000` | Remove hiss/high-frequency noise above 14 kHz |
-| `equalizer` | `f=3000:t=q:w=1:g=3` | Presence boost: +3 dB at 3 kHz (vocal clarity) |
-| `equalizer` | `f=200:t=q:w=1:g=2` | Warmth boost: +2 dB at 200 Hz (body/fullness) |
-| `deesser` | `i=0.4:m=s:f=0.5` | Reduce sibilance (s/sh/ch sounds), split mode, 50% frequency |
-| `acompressor` | `threshold=0.089:ratio=3:attack=5:release=50` | Dynamic range compression. threshold=0.089 is LINEAR amplitude (~-21 dBFS). NOT a dB string. |
-| `loudnorm` | `I=${LUFS}:TP=${TP}:LRA=${LRA}` | Targets from `audio_mastering` in `video-config.json`: integrated LUFS, true peak dBTP, loudness range |
-
-### Critical Notes
-
-1. **`acompressor` threshold is LINEAR amplitude**, not dB. `0.089` = approximately -21 dBFS. Using a dB string here (e.g., `-21dB`) will NOT work correctly in all ffmpeg versions.
-
-2. **`deesser`** is for sibilance reduction. Do NOT confuse with `adeclick` (click/pop remover).
-
-3. **Two-pass is mandatory** for accurate normalization. Single-pass `loudnorm` uses dynamic mode which is imprecise and can sound pumpy. Pass 2 with `linear=true` and measured values gives broadcast-quality results.
-
-4. **Pass 2 uses `-c:v copy`** — no video re-encode needed since we're only processing audio.
-
-5. **Filter order matters:** highpass → lowpass → EQ → deesser → compressor → loudnorm. EQ before compression ensures the compressor responds to the equalized signal. Loudnorm must be last.
+Pass when `input_i` (the file's measured loudness) is within `${LUFS}` ± 0.5 LU and `input_tp` ≤
+`${TP}`. `output_i` is what loudnorm *would* produce, so it always reads on target.
 
 ---
 
-## Zoom/Crop Filter Examples
-
-### Static Crop (centered on face)
-
-```
-crop=iw/1.3:ih/1.3:(iw-iw/1.3)/2+{x_offset}:(ih-ih/1.3)/2+{y_offset},scale={W}:{H}
-```
-
-Where:
-- `1.3` = zoom factor (130% = punched-in)
-- `x_offset`, `y_offset` = pixel offset from center to face position
-- `scale={W}:{H}` = restore to original resolution after crop
-
-### Dynamic Zoom (time-based switching)
-
-For time-varying zoom, use ffmpeg expressions with `between(t,start,end)`:
-
-```
-crop='if(between(t,0,5.2),iw/1.0,if(between(t,5.2,9.8),iw/1.3,iw/1.5))':'if(between(t,0,5.2),ih/1.0,if(between(t,5.2,9.8),ih/1.3,ih/1.5))':'(iw-out_w)/2+{x_expr}':'(ih-out_h)/2+{y_expr}',scale={W}:{H}
-```
-
-### Eased Transitions (2-frame interpolation)
-
-For smooth transitions between zoom levels, interpolate over a small window:
-
-```python
-# Generate ffmpeg expression for smooth zoom
-def zoom_expr(zoom_plan, fps):
-    """Generate crop width expression with 2-frame ease."""
-    ease_frames = 2
-    ease_duration = ease_frames / fps
-    parts = []
-    for i, entry in enumerate(zoom_plan):
-        start, end, zoom = entry["start"], entry["end"], entry["zoom"]
-        # Add ease-in at the start of each segment (except first)
-        if i > 0:
-            prev_zoom = zoom_plan[i-1]["zoom"]
-            ease_start = start
-            ease_end = start + ease_duration
-            # Linear interpolation between previous and current zoom
-            parts.append(
-                f"between(t,{ease_start},{ease_end})*"
-                f"(iw/({prev_zoom}+(({zoom}-{prev_zoom})*(t-{ease_start})/{ease_duration})))"
-            )
-            parts.append(f"between(t,{ease_end},{end})*(iw/{zoom})")
-        else:
-            parts.append(f"between(t,{start},{end})*(iw/{zoom})")
-    return "+".join(parts)
-```
-
-### Zoompan Alternative (for smooth continuous motion)
-
-```
-zoompan=z='if(between(in_time,0,5),1.0,if(between(in_time,5,10),1.3,1.5))':x='iw/2-(iw/zoom/2)+{face_x_offset}':y='ih/2-(ih/zoom/2)+{face_y_offset}':d=1:s={W}x{H}:fps={FPS}
-```
-
-**Note:** `zoompan` processes frame-by-frame and is significantly slower than `crop+scale`. Use `crop+scale` for discrete zoom levels; use `zoompan` only when continuous smooth motion is required.
-
----
-
-## Loudness Verification
-
-After final encode, verify the output meets broadcast standards:
+## Probe one-liners
 
 ```bash
-ffmpeg -i ./video-work/edited.mp4 \
-  -af "loudnorm=I=${LUFS}:TP=${TP}:LRA=${LRA}:print_format=json" \
-  -f null - 2>&1
-```
-
-Check that `input_i` (the file's measured loudness) is within `${LUFS}` ± 0.5 LU and `input_tp` ≤ `${TP}`. If not, the mastering step may need re-running. (`output_i` is what loudnorm would produce, so it always reads on target.)
-
----
-
-## Useful Probe Commands
-
-### Full stream info
-```bash
-ffprobe -v quiet -print_format json -show_format -show_streams "$INPUT"
-```
-
-### Duration only
-```bash
-ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$INPUT"
-```
-
-### Resolution only
-```bash
-ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$INPUT"
-```
-
-### FPS only
-```bash
-ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 "$INPUT"
+ffprobe -v quiet -print_format json -show_format -show_streams "$INPUT"                                    # everything
+ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$INPUT"            # duration
+ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$INPUT"               # resolution
+ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 "$INPUT"  # fps
 ```
