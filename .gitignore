@@ -1,2 +1,5 @@
 CLAUDE.local.md
 settings.local.json
+__pycache__/
+*.log
+logs/
