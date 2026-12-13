@@ -23,7 +23,7 @@ description: Conventions for Supabase migrations and RLS policies — migration 
   ```
 - Run it locally first: `supabase db reset` applies every migration to the local stack; then run the policy tests there.
 - Apply through the project's own `supabase` MCP server (`.mcp.json`) or its linked CLI. Never through an account-level Supabase connector unless you've confirmed it targets this project — it can reach every project in the account, production included.
-- Check `supabase --version` first. CLI 3.x targets the **local** database unless you pass `--remote` (2.x targets the linked project by default — run the same steps without `--remote`). On 3.x:
+- Check `supabase --version` first. CLI 3.x targets the **local** database unless you pass `--remote` (on 2.x, use `--linked` wherever this says `--remote`). On 3.x:
   1. `supabase db push --remote --dry-run` — show the user which migrations will run.
   2. `supabase db push --remote` once they approve; it asks for confirmation, and non-interactive runs need `--yes`, so add it only after that approval.
   3. `supabase migration list --remote` — every local migration should show in the Remote column.
