@@ -73,7 +73,7 @@ Run `python3 scripts/lint-skills.py` (or name skills: `python3 scripts/lint-skil
 - `allowed-tools` never pre-approves unrestricted `Bash` — scope it, e.g. `Bash(ffmpeg *)`
 - pointers to skills this repo doesn't ship must say "if installed"
 
-After changing a video skill, also run `python3 scripts/smoke-video-skills.py` (needs `ffmpeg` with libx264, libvpx-vp9 and libass; about 15 s). It runs every documented ffmpeg command on generated clips and checks the result (durations, A/V sync, frame sizes, yuv420p, overlay transparency, loudness, metadata, chapters). Each case also checks that its command text is still in the doc, so editing a command means updating its case. Remotion and the venv scripts (transcription, face detection) aren't covered.
+After editing `video-edit`, `video-ad`, `video-finalize` or `video-analyze`, also run `python3 scripts/smoke-video-skills.py`; it must pass. It generates test clips and runs every ffmpeg/ffprobe command those skills document, then checks what each one produced: decoded audio and video length, streams, yuv420p H.264, pixels against a reference, loudness, tags and chapters. It also fails when a documented command has no row in its table, or a row's doc line moved: update the row with the doc. Remotion and the venv scripts (transcription, face detection) are skipped. Needs ffmpeg and ffprobe with libx264, libvpx-vp9 and libass; standard library Python only; takes two to three minutes.
 
 Rules come from Anthropic's [skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices) and the [Claude Code skills docs](https://code.claude.com/docs/en/skills).
 
