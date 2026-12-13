@@ -1,6 +1,6 @@
 ---
 description: Print exact context usage, threshold, and headroom for this session
-allowed-tools: Bash(node:*)
+allowed-tools: Bash(node ~/.claude/hooks/context-tokens.js *)
 ---
 
 Report this session's context usage.

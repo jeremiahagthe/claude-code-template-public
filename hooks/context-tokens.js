@@ -182,7 +182,11 @@ function report(transcript) {
   const t = total(u);
   const pct = ((t / WINDOW) * 100).toFixed(1);
   const defaults = !process.env.CLAUDE_CONTEXT_WINDOW;
-  console.log(`Context usage:   ${t.toLocaleString()} tokens (${pct}% of ${WINDOW.toLocaleString()}${defaults ? ' — default window' : ''})`);
+  // Past the default window the model's real window must be larger, so a % of 200k is meaningless.
+  const share = defaults && t > WINDOW
+    ? `over the ${WINDOW.toLocaleString()} default window — this model's window is larger`
+    : `${pct}% of ${WINDOW.toLocaleString()}${defaults ? ' — default window' : ''}`;
+  console.log(`Context usage:   ${t.toLocaleString()} tokens (${share})`);
   if (u.model) console.log(`Model:           ${u.model}`);
   if (defaults) {
     console.log('Note:            window/threshold are 200k defaults; set CLAUDE_CONTEXT_WINDOW');
