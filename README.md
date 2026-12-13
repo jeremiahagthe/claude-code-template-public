@@ -57,6 +57,8 @@ Skills, commands, hooks and the global rules already live in `~/.claude` — nev
 | **Business, SEO & outreach** | `pseo-audit`, `cold-email-campaign`, `stripe-dispute-evidence` |
 | **Media** | `image-gen`, `slidegen`, `slideshow-pipeline`, `video-edit`, `video-analyze`, `video-animate`, `video-ad`, `video-finalize` (shared settings: `skills/video-config.json`) |
 
+`ship-it` runs only when you type `/ship-it`, because it pushes and deploys. The skills that spend money preview first: `image-gen` spends only with `--apply` (needs `KIE_API_KEY` in `.env`), and the `slideshow-pipeline` scaffold ships with `DRY_RUN=true`.
+
 Built-in and plugin skills (`/code-review`, `/simplify`, `/security-review`, `frontend-design:frontend-design`) come from Claude Code itself or the plugins in `settings.json`; enable others (`vercel`, `stripe`, `supabase`, …) per project.
 
 Recommended but not bundled, because they declare no license: `web-design-guidelines` from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (`ui-designer` points to it) and the skills in [slavingia/skills](https://github.com/slavingia/skills) (*The Minimalist Entrepreneur*). Install them from their repos.
