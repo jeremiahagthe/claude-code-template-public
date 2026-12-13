@@ -61,8 +61,10 @@ a full analysis then uses overview at 1 frame per 10 s.
 
 **Interval frames** (primary, always):
 ```bash
-ffmpeg -i "$INPUT_FILE" -vf "fps=1/5" ./video-analysis/frames/interval_%04d.jpg   # overview (1/2 detailed, 1 dense, 1/10 long)
+ffmpeg -i "$INPUT_FILE" -vf "fps=1/5:round=up" ./video-analysis/frames/interval_%04d.jpg   # overview (1/2 detailed, 1 dense, 1/10 long)
 ```
+`round=up` makes frame N the one at `(N − 1) × interval`; with the default rounding every frame is
+half an interval later than its number says.
 
 **Scene changes** (supplementary). Files are numbered in order, matching the lines of `scene_times.txt`:
 ```bash
