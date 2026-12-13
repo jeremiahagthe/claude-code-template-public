@@ -1,0 +1,66 @@
+{
+  "id": "pov-pain-point",
+  "name": "POV → Pain → Solution → CTA (7 slides)",
+  "description": "Classic high-completion arc: pattern-interrupt POV hook, pain agitation, false-solution rejection, real solution, transformation, CTA.",
+  "niches": ["productivity", "mindset", "fitness", "business", "relationships"],
+  "version": 1,
+  "slides": [
+    {
+      "intent": "pattern-interrupt POV hook with relatable pain",
+      "maxWords": 14,
+      "mood": "tension",
+      "position": "center",
+      "overlayCaptionOnHook": false,
+      "style": { "fontSize": 96, "fillColor": "#FFFFFF", "strokeColor": "#000000", "strokeWidth": 8, "gradient": true },
+      "tone": "POV format, second-person, time-bound, specific number"
+    },
+    {
+      "intent": "deepen the pain — what does it cost them daily/weekly",
+      "maxWords": 16,
+      "mood": "frustration",
+      "position": "bottom-third",
+      "style": { "fontSize": 72 },
+      "tone": "specific, time/money/energy framing"
+    },
+    {
+      "intent": "the lie they keep telling themselves about why nothing works",
+      "maxWords": 14,
+      "mood": "doubt",
+      "position": "center",
+      "style": { "fontSize": 80 },
+      "tone": "name a common false belief"
+    },
+    {
+      "intent": "what almost everyone tries — and why it doesn't stick",
+      "maxWords": 16,
+      "mood": "skeptical",
+      "position": "bottom-third",
+      "style": { "fontSize": 72 },
+      "tone": "name 1-2 mainstream solutions, dismiss with reason"
+    },
+    {
+      "intent": "the actual solution — name the principle, not features",
+      "maxWords": 14,
+      "mood": "clarity",
+      "position": "center",
+      "style": { "fontSize": 88 },
+      "tone": "principle-first, brand-aligned"
+    },
+    {
+      "intent": "the transformation — what life looks like once it works",
+      "maxWords": 16,
+      "mood": "calm-relief",
+      "position": "bottom-third",
+      "style": { "fontSize": 72 },
+      "tone": "specific outcome, sensory language"
+    },
+    {
+      "intent": "single-action CTA pointing to bio link",
+      "maxWords": 10,
+      "mood": "invitation",
+      "position": "bottom-safe",
+      "style": { "fontSize": 80 },
+      "tone": "imperative, pain-relief-focused, ends with → arrow"
+    }
+  ]
+}

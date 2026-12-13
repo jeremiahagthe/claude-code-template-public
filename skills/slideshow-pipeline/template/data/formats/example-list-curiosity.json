@@ -1,0 +1,67 @@
+{
+  "id": "list-curiosity",
+  "name": "Numbered list with curiosity gap (8 slides)",
+  "description": "Listicle format. Hook promises N items, each slide reveals one with a small twist to keep them swiping.",
+  "niches": ["productivity", "mindset", "business", "fitness"],
+  "version": 1,
+  "slides": [
+    {
+      "intent": "numbered hook — '5 things I wish I knew about X before Y'",
+      "maxWords": 14,
+      "mood": "curious",
+      "position": "center",
+      "overlayCaptionOnHook": false,
+      "style": { "fontSize": 96, "strokeWidth": 8, "gradient": true },
+      "tone": "specific number 3-7, second-person, surprising framing"
+    },
+    {
+      "intent": "item #1 — the most counter-intuitive one",
+      "maxWords": 14,
+      "mood": "surprise",
+      "position": "center",
+      "style": { "fontSize": 84 }
+    },
+    {
+      "intent": "item #2 — the simple-but-overlooked one",
+      "maxWords": 14,
+      "mood": "discovery",
+      "position": "center",
+      "style": { "fontSize": 84 }
+    },
+    {
+      "intent": "item #3 — the one that contradicts conventional wisdom",
+      "maxWords": 14,
+      "mood": "challenge",
+      "position": "center",
+      "style": { "fontSize": 84 }
+    },
+    {
+      "intent": "item #4 — the one with a story or anecdote feel",
+      "maxWords": 16,
+      "mood": "warm",
+      "position": "center",
+      "style": { "fontSize": 80 }
+    },
+    {
+      "intent": "item #5 — the surprising stat or number",
+      "maxWords": 14,
+      "mood": "weight",
+      "position": "center",
+      "style": { "fontSize": 88 }
+    },
+    {
+      "intent": "the synthesis — what all these items have in common",
+      "maxWords": 14,
+      "mood": "insight",
+      "position": "center",
+      "style": { "fontSize": 84 }
+    },
+    {
+      "intent": "single-action CTA pointing to bio",
+      "maxWords": 10,
+      "mood": "invitation",
+      "position": "bottom-safe",
+      "style": { "fontSize": 80 }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+# claude-code-template
+
+Starter setup for new projects using Claude Code: a small global rule file, a project CLAUDE.md skeleton, 23 skills, 3 commands, a context-usage hook, and pinned MCP servers.
+
+## What's included
+
+- **`dot-claude-CLAUDE.md`** — the global rules. Copy to `~/.claude/CLAUDE.md` (one time). It holds only rules that change Claude's default behavior: planning, scope, fail-loud code, irreversible-operation guards, dependency policy, verification, web-page reading, big-job fan-out, project memory.
+- **`CLAUDE.md`** — project skeleton: project table, commands with one "Done =" definition, conventions, database, gotchas, a 5-line "Now", pointers. Fill it in; keep it under ~100 lines.
+- **`skills/`** — 23 skills (below). This folder is the source for `~/.claude/skills/`; change skills here and copy them over, or the old version comes back on the next install.
+- **`commands/`** — `/handoff`, `/tokens`, `/quick-commit` (see `docs/commands.md`).
+- **`hooks/context-tokens.js`** — context-usage report for `/tokens` and an optional Stop-hook notification.
+- **`settings.json`** — the Stop hook plus `frontend-design`; enable other plugins (expo, stripe, supabase…) per project. Merge into `~/.claude/settings.json` or a project's `.claude/settings.json`.
+- **`.mcp.json`** — 12 MCP servers, npm packages pinned to exact versions, credentials from `${ENV_VAR}` placeholders. See `MCP_SETUP.md`.
+- **`CLAUDE.local.md.example`** — personal overrides (copy to `CLAUDE.local.md`, keep it gitignored).
+- **`tasks/`** — `lessons.md`, `todo.md`, `changelog.md`.
+
+## New project checklist
+
+Skills, commands, hooks and the global rules already live in `~/.claude` — never copy them into a project. A new project pulls only:
+
+1. `CLAUDE.md` — fill in the table, commands and "Done ="; delete sections that don't apply.
+2. `tasks/` — `lessons.md`, `todo.md`, `changelog.md`.
+3. `.mcp.json` — keep only the servers this project uses (each costs context every session).
+4. Optional: `.claude/settings.json` with project-specific plugins; `CLAUDE.local.md.example`.
+
+## Quick start (new machine)
+
+1. Clone this repo to `~/claude-code-template` — the `/new-project` skill copies from there. (Or click **"Use this template"** and clone your copy to that path.)
+2. Fill in `CLAUDE.md`. Delete sections that don't apply.
+3. Copy `dot-claude-CLAUDE.md` → `~/.claude/CLAUDE.md` *(one time)*.
+4. Copy `skills/*` → `~/.claude/skills/`, `commands/*` → `~/.claude/commands/`, `hooks/context-tokens.js` → `~/.claude/hooks/` *(one time)*.
+5. Merge `settings.json` into `~/.claude/settings.json` or the project's `.claude/settings.json`.
+6. Set the env vars from `MCP_SETUP.md` for the MCP servers you keep; delete the ones you don't use from `.mcp.json`.
+
+## How Claude Code loads instructions (why the template looks like this)
+
+- `~/.claude/CLAUDE.md` loads in every session; a project's `CLAUDE.md` loads in that project. Everything in them is read every session, so keep them short and free of history — history goes to `tasks/changelog.md`.
+- Files in `.claude/rules/` load **every session** unless their frontmatter has a `paths:` list. `globs:`, `alwaysApply:` and `description:` are ignored. This template ships no rules; if you add one, scope it:
+  ```yaml
+  ---
+  paths:
+    - "src/**/*.ts"
+  ---
+  ```
+- `AGENTS.md` is read only when a project has no `CLAUDE.md`; otherwise import it with `@AGENTS.md`.
+- Skills show their descriptions in a listing with a size budget; too many skills and some are listed by name only, which Claude can't pick from. Keep the set small and move project-specific skills into that project's `.claude/skills/`.
+
+## Skills (23)
+
+| Category | Skills |
+|----------|--------|
+| **Debug & ship** | `new-project`, `superfix`, `robust-fix`, `ship-it`, `autoresearch`, `mcp-server-builder` |
+| **Design & frontend** | `ui-designer`, `app-onboarding-questionnaire`, `vercel-composition-patterns`, `vercel-react-native-skills` |
+| **Mobile** | `expo-troubleshoot` |
+| **Database** | `rls-policy-generator` (Supabase migrations + RLS) |
+| **Business, SEO & outreach** | `pseo-audit`, `cold-email-campaign`, `stripe-dispute-evidence` |
+| **Media** | `image-gen`, `slidegen`, `slideshow-pipeline`, `video-edit`, `video-analyze`, `video-animate`, `video-ad`, `video-finalize` (shared settings: `skills/video-config.json`) |
+
+Built-in and plugin skills (`/code-review`, `/simplify`, `/security-review`, `frontend-design:frontend-design`) come from Claude Code itself or the plugins in `settings.json`; enable others (`vercel`, `stripe`, `supabase`, …) per project.
+
+Recommended but not bundled, because they declare no license: `web-design-guidelines` from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (`ui-designer` points to it) and the skills in [slavingia/skills](https://github.com/slavingia/skills) (*The Minimalist Entrepreneur*). Install them from their repos.
+
+## Commands (3)
+
+| Command | Purpose |
+|---------|---------|
+| `/handoff` | Write `tasks/handoff.md`, a paste-ready continuation prompt for a fresh session |
+| `/tokens` | Print exact context usage, threshold and headroom |
+| `/quick-commit` | Stage the relevant files and commit with a "why" message — never pushes |
+
+## MCP servers (12)
+
+`gitnexus`, `supabase`, `github`, `memory`, `firecrawl`, `ios-simulator`, `react-native-expo`, `rn-debugger`, `app-store-connect`, `android-mcp`, `stripe`, `shopify-dev-mcp`. Every npm package is pinned to an exact version — bump deliberately. Details and credentials: `MCP_SETUP.md`.
+
+## Credits
+
+- `vercel-composition-patterns`, `vercel-react-native-skills` — from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills); each declares `license: MIT` in its own frontmatter. © Vercel.
+- `app-onboarding-questionnaire` — by Adam Lyttle, MIT (see its `LICENSE`).
+
+## License
+
+MIT — see `LICENSE`. Third-party skills keep their own licenses (above).

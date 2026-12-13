@@ -1,0 +1,32 @@
+{
+  "python_venv": "~/.claude/skills/video-venv/bin/python3",
+  "brand": {
+    "heading_font": "DM Serif Display",
+    "body_font": "DM Sans",
+    "primary": "#E8620E",
+    "secondary": "#0E5C58",
+    "style": "dark"
+  },
+  "broll_library": "~/Videos/broll/",
+  "default_language": "auto",
+  "supported_languages": ["en", "fi"],
+  "output_resolution": "source",
+  "output_fps": "source",
+  "silence_removal": {
+    "threshold_db": -30,
+    "min_gap_s": 0.5,
+    "natural_pause_s": 0.15
+  },
+  "audio_mastering": {
+    "target_lufs": -14,
+    "true_peak": -1,
+    "lra": 11
+  },
+  "zoom": {
+    "punched_in_scale": 1.3,
+    "tight_scale": 1.5,
+    "max_hold_s": 7
+  },
+  "ad_durations": [15, 30, 60],
+  "ad_platforms": ["youtube", "reels", "tiktok", "meta"]
+}

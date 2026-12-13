@@ -1,0 +1,107 @@
+{
+  "env": {
+    "ENABLE_TOOL_SEARCH": "true"
+  },
+  "mcpServers": {
+    "gitnexus": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "gitnexus@1.6.12",
+        "mcp"
+      ]
+    },
+    "supabase": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@supabase/mcp-server-supabase@0.13.0",
+        "--access-token",
+        "${SUPABASE_ACCESS_TOKEN}"
+      ]
+    },
+    "ios-simulator": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "ios-simulator-mcp@2.1.0"
+      ]
+    },
+    "firecrawl": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "firecrawl-mcp@3.25.3"
+      ],
+      "env": {
+        "FIRECRAWL_API_KEY": "${FIRECRAWL_API_KEY}"
+      }
+    },
+    "memory": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-memory@2026.8.31"
+      ]
+    },
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      }
+    },
+    "react-native-expo": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@divagnz/mcp-react-native-expo@0.0.1"
+      ]
+    },
+    "rn-debugger": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@twodoorsdev/react-native-debugger-mcp@1.0.0"
+      ]
+    },
+    "app-store-connect": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@justthecontent/appstore-connect-mcp-server@1.1.1"
+      ],
+      "env": {
+        "APP_STORE_CONNECT_ISSUER_ID": "${APP_STORE_CONNECT_ISSUER_ID}",
+        "APP_STORE_CONNECT_KEY_ID": "${APP_STORE_CONNECT_KEY_ID}",
+        "APP_STORE_CONNECT_PRIVATE_KEY": "${APP_STORE_CONNECT_PRIVATE_KEY}"
+      }
+    },
+    "android-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "android-mcp@1.0.0"
+      ]
+    },
+    "stripe": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@stripe/mcp@0.3.3",
+        "--api-key",
+        "${STRIPE_SECRET_KEY}"
+      ],
+      "env": {
+        "STRIPE_SECRET_KEY": "${STRIPE_SECRET_KEY}"
+      }
+    },
+    "shopify-dev-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@shopify/dev-mcp@1.15.4"
+      ]
+    }
+  }
+}

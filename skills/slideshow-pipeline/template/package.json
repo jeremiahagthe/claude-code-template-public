@@ -1,0 +1,30 @@
+{
+  "name": "slideshow-pipeline",
+  "version": "1.0.0",
+  "description": "Daily 2x slideshow automation: Nano Banana 2 + Pinterest library + Postiz cross-post",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dry-run": "node src/orchestrator.js --dry-run",
+    "library:index": "node src/pinterestLibrary.js --reindex",
+    "library:add": "node src/pinterestLibrary.js --add",
+    "format:list": "node src/formatLibrary.js --list",
+    "test:overlay": "node src/compositor.js --test"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.78",
+    "axios": "1.12.2",
+    "bullmq": "5.42.0",
+    "dotenv": "16.4.7",
+    "form-data": "4.0.1",
+    "ioredis": "5.6.0",
+    "node-cron": "3.0.3",
+    "p-retry": "6.2.1",
+    "sharp": "0.34.4",
+    "zod": "3.24.1"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

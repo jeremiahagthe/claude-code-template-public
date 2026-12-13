@@ -1,0 +1,19 @@
+# CLAUDE.local.md — Personal Overrides (not committed)
+
+# This file is automatically gitignored. Use it for preferences
+# that are specific to YOU, not the whole team.
+
+# Examples:
+
+## I prefer verbose explanations
+# When explaining code, include implementation details and edge cases.
+
+## My dev environment
+# I use pnpm instead of npm. Adjust commands accordingly.
+# My local Supabase runs on port 54322.
+
+## Testing preferences
+# Always run tests in watch mode when I ask you to test.
+
+## Editor
+# I use Cursor. When referencing files, use paths I can cmd+click.
