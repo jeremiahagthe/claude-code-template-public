@@ -181,20 +181,19 @@ FIX:   In expressions, data is accessed via $json, $node, $input, etc.
 ### Code Node (JavaScript) Common Errors
 
 ```javascript
-// ERROR: Returning wrong format
-// Code nodes MUST return an array of objects with a json key
-// ❌ Wrong:
+// Return format: the Code node adds the `json` key and the array wrapper if
+// they're missing (n8n 0.166.0+), so both of these work:
 return { name: "test" };
-// ✅ Correct:
 return [{ json: { name: "test" } }];
+// Custom nodes you build yourself must still return [{ json: ... }].
 
 // ERROR: Accessing input items wrong
 // ❌ Wrong:
-const data = items.data;
+const data = $input.all().data;
 // ✅ Correct:
-const data = items[0].json;
+const data = $input.first().json;
 // Or for all items:
-const allData = items.map(item => item.json);
+const allData = $input.all().map(item => item.json);
 
 // ERROR: Async operations not awaited
 // ❌ Wrong:
@@ -236,7 +235,7 @@ const executionId = $execution.id;
 const workflowId = $workflow.id;
 
 // Binary data
-const binaryData = items[0].binary.data; // Access binary attachment
+const binaryData = $input.first().binary.data; // Binary attachment (key is often 'data')
 ```
 
 ---
@@ -299,7 +298,7 @@ Causes:
 4. Waiting for webhook response that never comes
 
 Fix:
-- Set explicit timeouts on HTTP Request nodes (30s default)
+- Set an explicit Timeout option (milliseconds) on HTTP Request nodes
 - Add pagination/batching for large datasets
 - Add loop guards in Code nodes
 - Set workflow execution timeout in n8n settings

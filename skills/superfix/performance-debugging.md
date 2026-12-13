@@ -276,7 +276,10 @@ CLS  (Cumulative Layout Shift)  > 0.1  → Layout jumping around
 ### Node.js Profiling
 
 ```bash
-# CPU profile (generates .cpuprofile for Chrome DevTools)
+# CPU profile: writes a .cpuprofile on exit — open it in Chrome DevTools
+node --cpu-prof app.js
+
+# V8 tick profile, as text
 node --prof app.js
 # Then: node --prof-process isolate-*.log > profile.txt
 

@@ -2,6 +2,17 @@
 
 A fast-lookup guide for common error signatures. Find your error → understand the cause → take action.
 
+## Table of Contents
+1. [Network & Connection Errors](#network--connection-errors)
+2. [JavaScript / Node.js Errors](#javascript--nodejs-errors)
+3. [Python Errors](#python-errors)
+4. [HTTP Status Codes Quick Reference](#http-status-codes-quick-reference)
+5. [Database Errors](#database-errors)
+6. [Docker & Container Errors](#docker--container-errors)
+7. [Git Errors](#git-errors)
+8. [n8n / Workflow Errors](#n8n--workflow-errors)
+9. [Universal Debug Commands](#universal-debug-commands)
+
 ---
 
 ## Network & Connection Errors
@@ -29,9 +40,9 @@ A fast-lookup guide for common error signatures. Find your error → understand 
 | `ReferenceError: X is not defined` | Variable doesn't exist | Typo, wrong scope, missing import | Check spelling, check if variable is in scope |
 | `SyntaxError: Unexpected token` | Invalid JavaScript | Syntax error, wrong file type parsed as JS, old Node version | Check the line number, check Node version for new syntax |
 | `RangeError: Maximum call stack size exceeded` | Infinite recursion | Function calls itself without base case | Find the recursive function, add/fix the base case |
-| `UnhandledPromiseRejectionWarning` | Promise rejected without .catch | Missing error handling on async operation | Add `.catch()` or try/catch around the await |
+| `UnhandledPromiseRejection` (or the rejection's own error and stack) | Promise rejected without .catch | Missing error handling on async operation | Add `.catch()` or try/catch around the await. Node 15+ exits the process on this; older Node only printed `UnhandledPromiseRejectionWarning` |
 | `MODULE_NOT_FOUND` | Import/require can't find module | Not installed, wrong path, case mismatch | `npm install`, check path, check file case on Linux |
-| `ERR_REQUIRE_ESM` | Importing ESM from CommonJS | Library upgraded to ESM-only | Use dynamic `import()` or switch to ESM (`"type": "module"`) |
+| `ERR_REQUIRE_ESM` / `ERR_REQUIRE_ASYNC_MODULE` | `require()` of an ES module | Library upgraded to ESM-only; Node older than 20.19 / 22.12; or the module uses top-level `await` | Upgrade Node (20.19+ and 22.12+ can `require()` ESM without top-level await), use dynamic `import()`, or switch to ESM (`"type": "module"`) |
 | `ENOMEM` | Out of memory | Processing too much data, memory leak | Increase memory limit (`--max-old-space-size`), fix the leak |
 | `EMFILE: too many open files` | File descriptor limit hit | Opening files without closing them | Close files in finally blocks, increase ulimit |
 
@@ -41,8 +52,8 @@ A fast-lookup guide for common error signatures. Find your error → understand 
 
 | Error | Meaning | Likely Cause | Immediate Action |
 |-------|---------|-------------|-----------------|
-| `ImportError: No module named 'X'` | Module not installed | Missing pip install, wrong virtual env | `pip install X`, check `which python` |
-| `AttributeError: 'NoneType' has no attribute 'X'` | Calling method on None | Function returned None, missing data | Check what returned None — trace backward |
+| `ModuleNotFoundError: No module named 'X'` | Module not installed | Missing pip install, wrong virtual env | `pip install X`, check `which python` |
+| `AttributeError: 'NoneType' object has no attribute 'X'` | Calling method on None | Function returned None, missing data | Check what returned None — trace backward |
 | `KeyError: 'X'` | Dict key doesn't exist | Wrong key name, missing data | Use `dict.get('X', default)` or check key exists first |
 | `IndentationError` | Inconsistent indentation | Mixed tabs and spaces | Configure editor: spaces only, 4 per indent |
 | `RecursionError: maximum recursion depth` | Infinite recursion | Missing base case | Find recursive call, fix the termination condition |

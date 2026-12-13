@@ -282,7 +282,8 @@ Common issues:
 - PostgREST errors → Check column names, operators (.eq., .ilike.)
 - Realtime not firing → Check publication, table RLS for SELECT
 - Storage 403 → Check bucket policy, file path format
-- Edge Functions timeout → Check 60s limit, optimize or use background tasks
+- Edge Functions timeout / 504 → Check the request idle timeout, wall-clock and CPU-time limits
+  (supabase.com/docs/guides/functions/limits); optimize or move work to background tasks
 ```
 
 ### Social Media APIs

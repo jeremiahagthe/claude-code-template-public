@@ -2,6 +2,13 @@
 
 4 strategies, tried in strict order. Each gets 3 consecutive reverts before switching to the next. Strategies never cycle back.
 
+## Contents
+1. [Strategy Table](#strategy-table) — the four strategies and their prompt hints
+2. [Strategy Details](#strategy-details) — [Incremental](#1-incremental), [Structural](#2-structural), [Contrarian](#3-contrarian), [Minimal](#4-minimal)
+3. [Switching Rules](#switching-rules)
+4. [Context for Each Iteration](#context-for-each-iteration)
+5. [Interaction with --max-iterations](#interaction-with---max-iterations)
+
 ## Strategy Table
 
 | # | Name | When Active | Approach | Prompt Hint |
@@ -186,8 +193,8 @@ When entering the ANALYZE phase, include the following context.
 
 ## Interaction with --max-iterations
 
-- If `max_iterations < 12`, not all 4 strategies will be tried before MAX_REACHED
-- At startup, warn: `"Low iteration cap -- only {floor(N/3)} of 4 strategies may be tried."`
+- If `max_iterations < 12`, not every strategy gets its full 3 attempts before MAX_REACHED
+- At startup, warn: below 10, `"Low iteration cap -- only {ceil(N/3)} of 4 strategies can be reached."`; at 10 or 11, `"Low iteration cap -- the minimal strategy may get fewer than 3 attempts."` (matches the table below)
 - This is by design -- users can set low caps for quick experiments
 - A low cap does not change the switching rules; it just means the loop may exit mid-strategy
 

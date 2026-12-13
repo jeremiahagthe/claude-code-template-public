@@ -1,7 +1,14 @@
 # Eval Modes Reference
 
-Autoresearch supports 3 eval modes. The first match in detection order wins.
-For explicit `--eval PATH`, that path is used directly and auto-detection is skipped.
+## Contents
+1. [Script Mode](#1-script-mode) — `eval.sh` / `eval.py`
+2. [LLM-as-Judge Mode](#2-llm-as-judge-mode) — `criteria.md`
+3. [Skill-Creator Interop Mode](#3-skill-creator-interop-mode) — `evals/evals.json`
+4. [Detection Priority](#detection-priority)
+
+Autoresearch auto-detects 3 eval modes; the first match in detection order wins. An explicit
+`--eval PATH` skips auto-detection and uses that file in the mode its type implies: a `.md`
+rubric → LLM-as-judge, an `evals.json` → skill-creator interop, anything else → script mode.
 
 ---
 
@@ -13,13 +20,18 @@ Look for `eval.sh` or `eval.py` (checked in that order) in the target file's dir
 
 ### Execution
 
+Run from the target file's directory, with the Bash tool's `timeout` parameter set to 60000 ms:
+
 ```bash
-chmod +x {eval_script} && perl -e 'alarm shift; exec @ARGV' 60 {eval_script} {target_file}
+bash eval.sh {absolute_target_path}      # or: python3 eval.py {absolute_target_path}
 ```
 
 - The target file's absolute path is passed as `$1` (first argument)
 - The script runs from the target file's directory (its working directory)
-- Timeout: 60 seconds (macOS has no GNU `timeout`; the perl wrapper kills the eval with exit code 142, or use the Bash tool's `timeout` parameter)
+- Invoking it through `bash` / `python3` means it needs no execute bit, so the loop never changes
+  the script's file mode. An explicit `--eval` script with another extension runs as
+  `{eval_path} {absolute_target_path}`.
+- Timeout: 60 seconds — the Bash tool stops the command and reports the timeout
 
 ### Score Parsing
 
@@ -48,13 +60,14 @@ The distinction matters: eval failures (bad exit code, timeout) are iteration-le
 **Keyword/pattern matching:**
 ```bash
 #!/bin/bash
-grep -c "pattern" "$1"
+grep -c "pattern" "$1" || true   # grep exits 1 on zero matches; that's a score of 0, not a failure
 ```
 
 **External linter score:**
 ```bash
 #!/bin/bash
-pylint "$1" --score=y | tail -1
+# pylint exits non-zero whenever it reports a message; --exit-zero keeps that from failing the eval
+pylint --exit-zero "$1" | grep -o 'rated at [0-9.-]*' | grep -o '[0-9.-]*$'
 ```
 
 **Character/word count proximity** (score = closeness to target):
@@ -83,7 +96,7 @@ echo "$PASS"
 - **Use stderr for debug logging** — stdout must be clean; only the final score line matters
 - **Test your eval script manually** before starting the loop:
   ```bash
-  chmod +x eval.sh && ./eval.sh target-file.md
+  bash eval.sh target-file.md
   ```
   Verify the last line of output is a parseable number.
 - **Exit 0 on success** — non-zero exit codes are treated as eval failures (the iteration is skipped, not scored)
@@ -115,7 +128,7 @@ Claude's scoring is stochastic — the same input can produce slightly different
 
 Claude is evaluating its own modifications. This creates an inherent conflict of interest.
 
-**Expected bias:** Scores may carry approximately **10-15% optimism bias** compared to an external judge. Claude tends to rate its own changes more favorably than a disinterested evaluator would.
+**Expected bias:** Scores tend to run optimistic compared to an external judge — Claude rates its own changes more favorably than a disinterested evaluator would.
 
 **Implications:**
 - Absolute scores from LLM-as-judge should not be compared to scores from script mode
@@ -252,28 +265,26 @@ The `evals/evals.json` file follows this structure:
 
 ```json
 {
-  "skill_name": "skill-name",
+  "skill_name": "example-skill",
   "evals": [
     {
-      "id": "eval-1",
-      "prompt": "user query that should trigger the skill",
-      "expected_output": "description of expected behavior",
-      "expectations": ["expectation 1", "expectation 2"]
-    },
-    {
-      "id": "eval-2",
-      "prompt": "another user query",
-      "expected_output": "description of expected behavior",
-      "expectations": ["expectation A", "expectation B", "expectation C"]
+      "id": 1,
+      "prompt": "User's example prompt",
+      "expected_output": "Description of expected result",
+      "files": ["evals/files/sample1.pdf"],
+      "expectations": ["The output includes X", "The skill used script Y"]
     }
   ]
 }
 ```
 
+`id` is an integer; `files` is optional (input files, relative to the skill root).
+
 Fields consumed by autoresearch:
-- `evals[].prompt` — the user query to simulate
-- `evals[].expectations` — the list of expected behaviors to check
-- `evals[].expected_output` — additional context for evaluation
+- `evals[].prompt` — the task to run
+- `evals[].files` — input files the task needs
+- `evals[].expectations` — the verifiable statements to grade
+- `evals[].expected_output` — additional context for grading
 
 ### How Scoring Works
 
@@ -324,4 +335,4 @@ When auto-detecting (no `--eval` flag), modes are checked in this order:
 
 First match wins. If multiple eval harnesses exist (e.g., both `eval.sh` and `criteria.md`), the higher-priority one is used. To override, use `--eval PATH` to specify explicitly.
 
-If none are found, the skill offers to copy starter templates from `~/.claude/skills/autoresearch/templates/`.
+If none are found, the skill offers to copy a starter template from this skill's `templates/` folder.

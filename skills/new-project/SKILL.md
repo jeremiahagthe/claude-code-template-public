@@ -1,6 +1,6 @@
 ---
 name: new-project
-description: Set up a new project folder from ~/claude-code-template — copy CLAUDE.md, tasks/ and a trimmed .mcp.json, and fill CLAUDE.md in for what's being built. Use when the user runs /new-project, or says they're starting a new project and want the template setup.
+description: Sets up a new project folder from ~/claude-code-template — copies CLAUDE.md, tasks/ and a trimmed .mcp.json, and fills CLAUDE.md in for what's being built. Use when the user runs /new-project, or says they're starting a new project and want the template setup.
 argument-hint: <what you're building and the stack>
 ---
 
@@ -9,7 +9,7 @@ Set up the current directory as a new project from `~/claude-code-template`.
 The user's description: $ARGUMENTS
 If it is empty, ask in one question what they're building and the stack, then continue.
 
-1. Run `git -C ~/claude-code-template pull -q` and read its README "New project checklist". If it differs from these steps, follow the README.
+1. If `~/claude-code-template` doesn't exist, stop and tell the user to clone the template there (README "Quick start"). Otherwise run `git -C ~/claude-code-template pull -q`; if the pull fails, say so and continue with the local copy. Read its README "New project checklist"; if it differs from these steps, follow the README.
 2. Never overwrite existing files. If `CLAUDE.md`, `tasks/` or `.mcp.json` already exist here, say so and merge only what's missing.
 3. Copy `CLAUDE.md`, `tasks/` and `.mcp.json` from the template. Never copy `skills/`, `commands/`, `hooks/` or `dot-claude-CLAUDE.md`, because those already live in `~/.claude`.
 4. Fill in `CLAUDE.md` from the description:
