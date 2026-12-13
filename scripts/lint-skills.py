@@ -19,7 +19,7 @@ BODY_MAX = 500             # best-practices: keep SKILL.md body under 500 lines
 BODY_TARGET = 250          # this template's own target
 REF_TOC_MIN = 100          # reference files longer than this need a table of contents
 WHEN_RE = re.compile(r"\b(use (it |this )?(when|for|before|after|to)|when (the user|someone|you|asked)|triggers? on|run (it )?when)\b", re.I)
-REF_RE = re.compile(r"\]\((?!https?:|#|mailto:)([^)\s]+)\)|`((?:\$\{CLAUDE_SKILL_DIR\}/)?[\w.-]+/[\w./-]+\.(?:md|py|js|ts|sh|json|yaml|yml|txt))`")
+REF_RE = re.compile(r"\]\((?!https?:|#|mailto:)([^)\s]+)\)|`(\$\{CLAUDE_SKILL_DIR\}/[\w./-]+\.(?:md|py|js|ts|sh|json|yaml|yml|txt)|[\w.-]+/[\w./-]+\.(?:md|py|js|ts|sh|json|yaml|yml|txt))`")
 
 
 def parse_frontmatter(text):
@@ -69,6 +69,11 @@ def lint_skill(name):
     if fm is None:
         return ["no YAML frontmatter"], []
 
+    raw_fm = re.match(r"^---\n(.*?)\n---\n", text, re.S).group(1)
+    for line in raw_fm.split("\n"):
+        km = re.match(r"^([A-Za-z_-]+):\s+([^\s\"'>|\[{].*)$", line)
+        if km and ": " in km.group(2):
+            errors.append(f"frontmatter '{km.group(1)}' is unquoted and contains ': ' (invalid YAML) — wrap it in quotes")
     if fm.get("name", name) != name:
         errors.append(f"frontmatter name '{fm.get('name')}' != folder '{name}'")
     desc = fm.get("description", "")
