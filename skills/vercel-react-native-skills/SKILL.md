@@ -17,8 +17,10 @@ Comprehensive best practices for React Native and Expo applications. Contains
 rules across multiple categories covering performance, animations, UI patterns,
 and platform-specific optimizations.
 
-Animation, press feedback and gestures defer to the `animate-expo` skill: where
-it and the `animation-` rules below disagree, follow `animate-expo`.
+> **Local notes (this template, not upstream):**
+> - Animation, press feedback and gestures: follow the `animate-expo` skill, if installed, where it and the `animation-` rules disagree.
+> - Reanimated 4 deprecates `runOnJS`: call JS from a worklet with `scheduleOnRN(fn, ...args)` from `react-native-worklets` wherever a rule or `REFERENCE.md` shows `runOnJS(fn)()`.
+> - In `animation-gesture-detector-press`, animate the interpolated number: `withTiming(interpolate(pressed.get(), [0, 1], [1, 0.95]))`, not `interpolate(withTiming(...))`.
 
 ## When to Apply
 
@@ -56,7 +58,6 @@ Reference these guidelines when:
 - `list-performance-images` - Optimize images in lists
 - `list-performance-item-expensive` - Move expensive work outside items
 - `list-performance-item-types` - Use item types for heterogeneous lists
-- `scroll-position-no-state` - Never track scroll position in useState
 
 ### 2. Animation (HIGH)
 
@@ -79,14 +80,12 @@ Reference these guidelines when:
 - `ui-native-modals` - Use native modals when possible
 - `ui-measure-views` - Use onLayout, not measure()
 - `ui-styling` - Use StyleSheet.create or Nativewind
-- `design-system-compound-components` - Use compound components over polymorphic children
 
 ### 5. State Management (MEDIUM)
 
 - `react-state-minimize` - Minimize state subscriptions
 - `react-state-dispatcher` - Use dispatcher pattern for callbacks
 - `react-state-fallback` - Show fallback on first render
-- `state-ground-truth` - Store the real state, derive visual values from it
 - `react-compiler-destructure-functions` - Destructure for React Compiler
 - `react-compiler-reanimated-shared-values` - Handle shared values with compiler
 
@@ -121,3 +120,7 @@ Each rule file contains:
 - Incorrect code example with explanation
 - Correct code example with explanation
 - Additional context and references
+
+## Full Compiled Document
+
+For the complete guide with all rules expanded: `REFERENCE.md`

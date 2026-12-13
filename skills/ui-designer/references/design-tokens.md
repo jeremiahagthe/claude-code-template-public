@@ -3,6 +3,15 @@
 Complete token scales for spacing, color, typography, shadows, and radii.
 Read when establishing or auditing a visual design system.
 
+## Contents
+
+- [Spacing Scale (8pt Grid)](#spacing-scale-8pt-grid)
+- [Neutral Color Scales](#neutral-color-scales) (light and dark mode)
+- [Type Scales](#type-scales) (Minor Third, Major Third, line heights, letter spacing)
+- [Shadow Scale](#shadow-scale)
+- [Border Radius](#border-radius)
+- [Responsive Breakpoints](#responsive-breakpoints)
+
 ---
 
 ## Spacing Scale (8pt Grid)

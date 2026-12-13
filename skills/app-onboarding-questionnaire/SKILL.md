@@ -1,6 +1,6 @@
 ---
 name: app-onboarding-questionnaire
-description: Design and build a high-converting questionnaire-style onboarding flow for your app, modelled on proven conversion patterns from top subscription apps. Use when the user wants to plan, write or build a questionnaire-style onboarding (goal and pain-point questions, an in-onboarding app demo, a paywall) for a mobile app.
+description: Plans, writes and builds a questionnaire-style onboarding flow for a mobile app (SwiftUI, UIKit, React Native, Flutter, Jetpack Compose) — goal and pain-point questions, social proof, permission priming, an interactive in-onboarding app demo and a paywall — modelled on conversion patterns from top subscription apps, with progress saved to docs/onboarding-questionnaire.md so work resumes across sessions. Use when the user wants to plan, write or build a questionnaire-style onboarding for a mobile app, such as an onboarding quiz or survey that leads into a paywall.
 user-invocable: true
 ---
 

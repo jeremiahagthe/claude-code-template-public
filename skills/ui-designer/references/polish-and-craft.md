@@ -3,6 +3,15 @@
 Advanced visual techniques, animation patterns, and responsive details.
 Read when elevating an interface from functional to polished.
 
+## Contents
+
+- [The Details That Separate Good from Great](#the-details-that-separate-good-from-great)
+- [Animation CSS Reference](#animation-css-reference) (easing, transitions, reduced motion)
+- [Responsive Patterns](#responsive-patterns) (per-breakpoint components, touch targets, viewport)
+- [Color Accessibility Quick Reference](#color-accessibility-quick-reference)
+- [Icon Consistency Checklist](#icon-consistency-checklist)
+- [Borrow Principles, Not Styles](#borrow-principles-not-styles)
+
 ---
 
 ## The Details That Separate Good from Great
@@ -89,6 +98,11 @@ For hero headings only:
 ## Animation CSS Reference
 
 ### Easing Functions
+
+Ease-out for elements entering or leaving (fast start, gentle landing),
+ease-in-out for elements moving between positions. Linear only for progress
+bars and looping shimmers or spinners.
+
 ```css
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);      /* entering and exiting */
@@ -151,6 +165,10 @@ For hero headings only:
 
 ### Mobile-First Component Adjustments
 
+- Mobile: single column, bottom nav, full-width buttons, no hover-dependent UI
+- Tablet: two columns where appropriate, adaptive density
+- Desktop: multi-column, sidebar nav, hover states, higher information density
+
 | Component | Mobile | Tablet | Desktop |
 |---|---|---|---|
 | Nav | Bottom tabs or hamburger | Top nav, simplified | Full top nav + sidebar |
@@ -162,7 +180,7 @@ For hero headings only:
 | Typography | Base 16px | Base 16px | Base 16px (scale up headings) |
 
 ### Touch Target Rules
-- Minimum: 44x44px (Apple HIG) / 48x48dp (Material)
+- Minimum: 44x44pt (Apple HIG) / 48x48dp (Material)
 - Comfortable: 48x48px
 - Space between targets: at least 8px
 - Bottom of screen = easiest thumb reach
@@ -188,7 +206,7 @@ For hero headings only:
 | Element | Minimum Contrast | Standard |
 |---|---|---|
 | Body text | 4.5:1 | WCAG AA |
-| Large text (18px+ bold, 24px+) | 3:1 | WCAG AA |
+| Large text (24px+, or about 18.5px+ bold; WCAG's 18pt / 14pt bold) | 3:1 | WCAG AA |
 | UI components (borders, icons) | 3:1 | WCAG AA |
 | Body text (enhanced) | 7:1 | WCAG AAA |
 
@@ -210,3 +228,24 @@ text, pattern, or position.
 - Consistent level of detail (don't mix simple and complex)
 - Pixel-snap to whole values at common sizes
 - Test at smallest rendered size to verify clarity
+
+---
+
+## Borrow Principles, Not Styles
+
+Study what makes the best interfaces work, then apply the principle through
+the project's own brand. Never copy a visual identity.
+
+- **Restraint** (Linear): every element earns its place; if removing it
+  doesn't hurt, remove it. Monochrome plus one accent reads as sophisticated.
+- **Clarity** (Stripe): one hero per view; typography does most of the work;
+  complex products need exceptionally clear navigation.
+- **Functional minimalism** (Vercel): remove friction, not features. Speed is
+  design. High contrast with minimal color is a choice, not laziness.
+- **Platform craft** (Apple): respect platform conventions; a consistent
+  spacing rhythm builds unconscious trust; transitions mirror real physics.
+
+Extract the principle and express it in your own color, type and
+personality. A Linear-inspired children's app uses density with playful
+colors and rounded shapes. A Stripe-inspired bakery checkout uses clarity
+with warm tones and friendly typography.

@@ -52,8 +52,8 @@ import Animated, {
   useAnimatedStyle,
   withTiming,
   interpolate,
+  runOnJS,
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
 
 function AnimatedButton({ onPress }: { onPress: () => void }) {
   // Store the press STATE (0 = not pressed, 1 = pressed)
@@ -67,13 +67,13 @@ function AnimatedButton({ onPress }: { onPress: () => void }) {
       pressed.set(withTiming(0))
     })
     .onEnd(() => {
-      scheduleOnRN(onPress)
+      runOnJS(onPress)()
     })
 
   // Derive visual values from the state
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
-      { scale: withTiming(interpolate(pressed.get(), [0, 1], [1, 0.95])) },
+      { scale: interpolate(withTiming(pressed.get()), [0, 1], [1, 0.95]) },
     ],
   }))
 
@@ -88,10 +88,8 @@ function AnimatedButton({ onPress }: { onPress: () => void }) {
 ```
 
 Store the press **state** (0 or 1), then derive the scale via `interpolate`.
-This keeps the shared value as ground truth. Use `scheduleOnRN` (from
-`react-native-worklets`) to call JS functions from worklets — `runOnJS` is
-deprecated in Reanimated 4. Use `.set()` and `.get()` for React Compiler
-compatibility.
+This keeps the shared value as ground truth. Use `runOnJS` to call JS functions
+from worklets. Use `.set()` and `.get()` for React Compiler compatibility.
 
 Reference:
 [Gesture Handler Tap Gesture](https://docs.swmansion.com/react-native-gesture-handler/docs/gestures/tap-gesture)

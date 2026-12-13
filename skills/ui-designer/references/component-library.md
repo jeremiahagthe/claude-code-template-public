@@ -3,6 +3,19 @@
 Specifications for common UI components. Read when building, reviewing,
 or standardizing component design.
 
+## Contents
+
+- [Component Height Scale](#component-height-scale)
+- [Buttons](#buttons)
+- [Inputs](#inputs)
+- [Cards](#cards)
+- [Tables](#tables)
+- [Navigation](#navigation) (top nav, sidebar, tabs)
+- [Modals](#modals)
+- [Tooltips](#tooltips)
+- [Badges & Tags](#badges--tags)
+- [Toast / Notifications](#toast--notifications)
+
 ---
 
 ## Component Height Scale
@@ -95,6 +108,7 @@ Must match button heights in the same size class. A 40px button next to a
 ## Tables
 
 - Left-align text, right-align numbers
+- Consistent column widths; columns must not jump when data changes
 - Header row: sticky, slightly heavier weight or background
 - Row height: 40-52px for comfortable scanning
 - Hover state on rows for scannability
