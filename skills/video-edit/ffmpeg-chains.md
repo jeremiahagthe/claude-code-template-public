@@ -50,15 +50,22 @@ outpoint 15.200
 - Each segment keeps `PAUSE_PAD` (0.15 s default) of the silence on both sides
 
 ```bash
-ffmpeg -f concat -safe 0 -i ./video-work/segments.txt \
+ffmpeg -f concat -safe 0 -segment_time_metadata 1 -i ./video-work/segments.txt \
+  -vf "select=concatdec_select" -af "aselect=concatdec_select,aresample=async=1" \
   -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart \
   ./video-work/silence_removed.mp4
 ```
 
 Why re-encode instead of `-c copy`: `inpoint`/`outpoint` rarely land on keyframes, and stream copy then
-glitches at the cuts. Re-encoding gives clean cuts and keeps A/V in sync (the demuxer cuts both
-streams together). CRF 18 is visually lossless for most content; `+faststart` moves the moov atom to
+glitches at the cuts. CRF 18 is visually lossless for most content; `+faststart` moves the moov atom to
 the front for streaming.
+
+Why `-segment_time_metadata 1` and `concatdec_select`: the demuxer does not cut exactly. It seeks each
+segment to the keyframe before `inpoint` and passes every packet from there, and the encoder keeps the
+extra audio with crushed timestamps. The file then holds more audio than video (one cut on a test
+clip: 8.30 s of video, 9.26 s of decoded audio) and speech lands later after every cut. The option
+tags each frame with its segment's window; `select`/`aselect=concatdec_select` drop the frames outside
+it, and `aresample=async=1` fills the few-millisecond gaps that leaves in the audio at each cut.
 
 ---
 

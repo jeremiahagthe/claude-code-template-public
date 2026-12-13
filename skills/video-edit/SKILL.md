@@ -121,9 +121,11 @@ ffmpeg -i "$INPUT_FILE" -af "silencedetect=noise=${SILENCE_THRESHOLD}dB:d=${MIN_
 ```
 This writes `segments.txt` (concat demuxer list) and `segment_map.json`; 0 silences gives one segment
 spanning the whole file, so warn "no silence detected" and carry on. Re-encode (stream copy glitches
-on non-keyframe cut points):
+on non-keyframe cut points) and keep the `concatdec_select` filters: without them the audio from the
+keyframe before each `inpoint` stays in, and speech drifts later after every cut:
 ```bash
-ffmpeg -f concat -safe 0 -i ./video-work/segments.txt \
+ffmpeg -f concat -safe 0 -segment_time_metadata 1 -i ./video-work/segments.txt \
+  -vf "select=concatdec_select" -af "aselect=concatdec_select,aresample=async=1" \
   -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart \
   ./video-work/silence_removed.mp4
 "$PY" "${CLAUDE_SKILL_DIR}/scripts/remap_timestamps.py"   # transcript.json → post-cut timeline
