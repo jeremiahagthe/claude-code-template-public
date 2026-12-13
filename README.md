@@ -8,6 +8,7 @@ Starter setup for new projects using Claude Code: a small global rule file, a pr
 - **`CLAUDE.md`** — project skeleton: project table, commands with one "Done =" definition, conventions, database, gotchas, a 5-line "Now", pointers. Fill it in; keep it under ~100 lines.
 - **`skills/`** — 23 skills (below). This folder is the source for `~/.claude/skills/`; change skills here and copy them over, or the old version comes back on the next install.
 - **`commands/`** — `/handoff`, `/tokens`, `/quick-commit` (see `docs/commands.md`).
+- **`scripts/lint-skills.py`** — checks every skill against the Agent Skills spec (see "Checking skills" below).
 - **`hooks/context-tokens.js`** — context-usage report for `/tokens` and an optional Stop-hook notification.
 - **`settings.json`** — the Stop hook plus `frontend-design`; enable other plugins (expo, stripe, supabase…) per project. Merge into `~/.claude/settings.json` or a project's `.claude/settings.json`.
 - **`.mcp.json`** — 12 MCP servers, npm packages pinned to exact versions, credentials from `${ENV_VAR}` placeholders. See `MCP_SETUP.md`.
@@ -59,6 +60,18 @@ Skills, commands, hooks and the global rules already live in `~/.claude` — nev
 Built-in and plugin skills (`/code-review`, `/simplify`, `/security-review`, `frontend-design:frontend-design`) come from Claude Code itself or the plugins in `settings.json`; enable others (`vercel`, `stripe`, `supabase`, …) per project.
 
 Recommended but not bundled, because they declare no license: `web-design-guidelines` from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (`ui-designer` points to it) and the skills in [slavingia/skills](https://github.com/slavingia/skills) (*The Minimalist Entrepreneur*). Install them from their repos.
+
+## Checking skills
+
+Run `python3 scripts/lint-skills.py` (or name skills: `python3 scripts/lint-skills.py image-gen ui-designer`) before committing a skill change. It needs only Python 3 and exits non-zero on errors:
+
+- `name` must match the folder; `description` must exist, stay under 1,024 characters, avoid `<` and `>`, and say when to use the skill
+- `SKILL.md` body under 500 lines (warning past 250); reference files over 100 lines should open with a table of contents
+- bundled files referenced as `${CLAUDE_SKILL_DIR}/…`, never `~/.claude/skills/…`, and every referenced file must exist
+- `allowed-tools` never pre-approves unrestricted `Bash` — scope it, e.g. `Bash(ffmpeg *)`
+- pointers to skills this repo doesn't ship must say "if installed"
+
+Rules come from Anthropic's [skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices) and the [Claude Code skills docs](https://code.claude.com/docs/en/skills).
 
 ## Commands (3)
 
