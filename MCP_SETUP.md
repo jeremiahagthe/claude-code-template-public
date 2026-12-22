@@ -40,7 +40,6 @@ Every npm package is pinned to an exact version (pinned 2026-09-23). `npx -y` in
 
 | Server | Package (pinned) | Purpose |
 |--------|------------------|---------|
-| `gitnexus` | `gitnexus@1.6.12` | Codebase knowledge graph — impact analysis, dependency tracking (only useful once the repo is indexed) |
 | `supabase` | `@supabase/mcp-server-supabase@0.13.0` | DB queries, RLS, migrations, Edge Functions |
 | `github` | official remote server (`https://api.githubcopilot.com/mcp/`) | Repos, PRs, issues, code search |
 | `memory` | `@modelcontextprotocol/server-memory@2026.8.31` | Persistent knowledge graph across sessions |
@@ -105,18 +104,6 @@ paths:
 ## Skills (`skills/`)
 
 25 skills; the table is in `README.md`. Copy them to `~/.claude/skills/` (global) or into one project's `.claude/skills/` when only that project uses them — every globally installed skill costs listing space in every session.
-
----
-
-## GitNexus Setup (optional)
-
-GitNexus indexes a repo into a knowledge graph. It only helps once the repo is indexed:
-
-```bash
-npx -y gitnexus@1.6.12 analyze --index-only   # from the repo root; plain `analyze` also rewrites CLAUDE.md/AGENTS.md
-```
-
-Then keep the `gitnexus` server in the project's `.mcp.json`. The template no longer ships GitNexus hooks.
 
 ---
 

@@ -50,21 +50,10 @@ hypothesis). Stop there — Phases 2–6 here replace its fix phase. Output one 
 ## Phase 2: Blast radius — before writing any fix
 
 1. **List every symbol the fix will change** — functions, hooks, components, types.
-2. **Find their dependents.** If a GitNexus MCP is connected and the repo is indexed, use it for
-   structural questions — it finds what grep misses: dead code with zero callers, fixes not
-   ported between web and mobile, UI toggles that change nothing, impact through barrel
-   re-exports.
-
-   | Question | Tool |
-   |----------|------|
-   | What breaks if I change this symbol? | GitNexus `impact` |
-   | What calls it, and what does it call? | GitNexus `context` |
-   | How does feature X work end to end? | GitNexus `query` |
-   | Where is this string, import or env var? | Grep |
-   | What changed here recently? | `git log` |
-
-   Without GitNexus, Grep for imports and usages across the repo, including shared packages,
-   and count the consumers of every changed hook.
+2. **Find their dependents.** Grep for imports and usages across the repo, including shared packages,
+   and count the consumers of every changed hook. Look for what a plain search misses: dead code
+   with zero callers, fixes not ported between web and mobile, UI toggles that change nothing, and
+   imports through barrel re-exports. `git log` shows what changed here recently.
 3. **Check the cross-boundary risks** the project's CLAUDE.md names:
 
    | Boundary | Check |

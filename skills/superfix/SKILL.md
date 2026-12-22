@@ -52,10 +52,8 @@ adds domain patterns; the phases below still apply.
    ```
 
    This is the most powerful technique here. Most bugs live at boundaries.
-5. **Trace backward from the symptom.** If the bug spans several files and a GitNexus MCP is
-   connected with this repo indexed, run its `context` tool on the failing symbol first: it maps
-   callers, callees and execution flows in one call, and finds duplicated code (web and mobile)
-   that may carry the same bug. Otherwise trace by hand:
+5. **Trace backward from the symptom.** Follow callers and callees by hand, and check duplicated
+   code (web and mobile) that may carry the same bug:
 
    ```
    1. Observe the symptom — where does the error appear?

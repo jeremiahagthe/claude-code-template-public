@@ -11,7 +11,7 @@ Starter setup for new projects using Claude Code: a small global rule file, a pr
 - **`scripts/lint-skills.py`** — checks every skill against the Agent Skills spec (see "Checking skills" below).
 - **`hooks/context-tokens.js`** — context-usage report for `/tokens` and an optional Stop-hook notification.
 - **`settings.json`** — the Stop hook plus `frontend-design`; enable other plugins (expo, stripe, supabase…) per project. Merge into `~/.claude/settings.json` or a project's `.claude/settings.json`.
-- **`.mcp.json`** — 12 MCP servers, npm packages pinned to exact versions, credentials from `${ENV_VAR}` placeholders. See `MCP_SETUP.md`.
+- **`.mcp.json`** — 11 MCP servers, npm packages pinned to exact versions, credentials from `${ENV_VAR}` placeholders. See `MCP_SETUP.md`.
 - **`CLAUDE.local.md.example`** — personal overrides (copy to `CLAUDE.local.md`, keep it gitignored).
 - **`tasks/`** — `lessons.md`, `todo.md`, `changelog.md`.
 
@@ -85,9 +85,9 @@ Rules come from Anthropic's [skill authoring best practices](https://platform.cl
 | `/tokens` | Print exact context usage, threshold and headroom |
 | `/quick-commit` | Stage the relevant files and commit with a "why" message — never pushes |
 
-## MCP servers (12)
+## MCP servers (11)
 
-`gitnexus`, `supabase`, `github`, `memory`, `firecrawl`, `ios-simulator`, `react-native-expo`, `rn-debugger`, `app-store-connect`, `android-mcp`, `stripe`, `shopify-dev-mcp`. Every npm package is pinned to an exact version — bump deliberately. Details and credentials: `MCP_SETUP.md`.
+`supabase`, `github`, `memory`, `firecrawl`, `ios-simulator`, `react-native-expo`, `rn-debugger`, `app-store-connect`, `android-mcp`, `stripe`, `shopify-dev-mcp`. Every npm package is pinned to an exact version — bump deliberately. Details and credentials: `MCP_SETUP.md`.
 
 ## Credits
 
