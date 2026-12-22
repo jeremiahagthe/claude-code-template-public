@@ -17,11 +17,11 @@ Starter setup for new projects using Claude Code: a small global rule file, a pr
 
 ## New project checklist
 
-Skills, commands, hooks and the global rules already live in `~/.claude` — never copy them into a project. A new project pulls only:
+Skills, commands, hooks and the global rules already live in `~/.claude` — never copy them into a project. A new project gets its own folder and pulls only:
 
 1. `CLAUDE.md` — fill in the table, commands and "Done ="; delete sections that don't apply.
 2. `tasks/` — `lessons.md`, `todo.md`, `changelog.md`.
-3. `.mcp.json` — keep only the servers this project uses (each costs context every session).
+3. `.mcp.json` — only if the project needs an MCP server: start with none and copy in just the entries it uses (each costs context every session).
 4. Optional: `.claude/settings.json` with project-specific plugins; `CLAUDE.local.md.example`.
 
 ## Quick start (new machine)
