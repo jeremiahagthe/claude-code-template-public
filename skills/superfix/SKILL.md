@@ -11,14 +11,10 @@ description: >
 
 # Superfix — Root-Cause-First Debugging
 
-## The Iron Law
+## Root cause first
 
-```
-NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST.
-```
-
-Don't propose a fix until Phase 1 is done. Symptom fixes are failure; random guessing wastes hours.
-**Violating the letter of this process is violating the spirit of debugging.**
+Don't propose a fix until Phase 1 is done: a fix aimed at the symptom leaves the bug in place and
+usually costs a second round.
 
 ## Step 0: Classify the problem
 

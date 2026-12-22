@@ -119,7 +119,7 @@ counts as the confirmation.
 - **Follow existing codebase patterns** — don't invent new ones.
 - **Several related issues** → order by dependency (blockers first) and verify each fix before
   starting the next.
-- **Independent fixes in different files** → run them as parallel agents.
+- **Independent fixes in different files** → do them in sequence, or as parallel agents when each is sizeable.
 - **Fix #2 fails** → STOP. Reassess whether this is an architecture problem, not a bug, and
   re-plan before fix #3.
 
@@ -178,7 +178,7 @@ After the fix works, run these checklists for every component the fix changed �
 ## Phase 6: Verify
 
 1. **Run the checks** the project's CLAUDE.md lists (type-check, lint, test, build, …). Any
-   failure → fix it and rerun all of them. Type-check and build MUST pass. No exceptions.
+   failure → fix it and rerun all of them. Type-check and build have to pass before the fix counts as done.
 2. **Reproduce the original bug** and confirm it's gone. Test the happy path and edge cases. UI
    change → check several viewport widths. Data change → check the rows in the database.
 3. **Regression check** — features that share the code path, the dependents from Phase 2, and
