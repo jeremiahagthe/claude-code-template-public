@@ -44,9 +44,9 @@ Only rules that change Claude's default behavior live here. Project facts live i
 - An account-level Supabase connector can reach every project in the account: say which project it targets before any write. Prefer each project's own `supabase` server from `.mcp.json` or its linked CLI.
 
 ## Big jobs
-- ≥5 files, ≥3 independent modules, or a mechanical sweep (migration, rename, audit): scout the units first (≤3 tool calls), say in one line how you're splitting, then run one subagent per unit in parallel — worktree isolation when units touch the same files. Each unit runs its own checks; units never push — the coordinating session merges and pushes once.
+- ≥5 files, ≥3 independent modules, or a mechanical sweep (migration, rename, audit): scout the units first (≤3 tool calls) and say in one line how you're splitting. Run subagents in parallel only for units that are independent and big enough to repay a subagent's start-up reading; do the rest yourself, and keep the count low. Brief each subagent fully the first time, and don't redo its work. Worktree isolation when units touch the same files. Each unit runs its own checks; units never push — the coordinating session merges and pushes once.
 - Once a unit's work is on the main branch, remove its worktree and branch before reporting done — don't list them as leftovers. Lossless only: skip any worktree a running agent or open review still uses; `git worktree remove` without `--force` on a clean tree (an untracked `node_modules` symlink goes with `unlink`, never `rm -rf <link>/`); `git branch -d`, or `-D` only when `git cherry <main> <branch>` prints no `+`. Keep and name every branch that holds a commit not on main.
-- Subagents for mechanical units (searches, sweeps, renames, audits, running checks) run with `model: sonnet`; inherit the session model only for units that need design judgment.
+- Subagents for mechanical units (searches, sweeps, renames, audits, running checks) run with `model: sonnet`; inherit the session model only for units that need design judgment. Always pass `model`: a call without it runs on the session's model.
 
 ## Project memory
 - CLAUDE.md files hold rules and current facts, never history. When updating one, replace stale lines instead of appending; history goes to the project's changelog (`tasks/changelog.md` by default), one line per change.
