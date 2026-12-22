@@ -103,8 +103,8 @@ adds domain patterns; the phases below still apply.
 
 1. **Write a failing test first** when the project has a test harness: the simplest check that
    reproduces the bug. Watch it fail — that proves the bug and, later, the fix.
-2. **Fix the root cause from Phase 1** with one change. No "while I'm here" improvements, no
-   bundled refactoring.
+2. **Fix the root cause from Phase 1** with one change. Keep refactoring and other
+   improvements out of it; small unrelated fixes go in their own commit after this one is verified.
 3. **Verify** — copy this checklist and tick it:
 
    ```

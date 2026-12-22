@@ -4,7 +4,7 @@ Only rules that change Claude's default behavior live here. Project facts live i
 
 ## Planning
 - Use plan mode for architectural changes or work spanning 3+ files. A bug with a clear repro needs no plan: find the root cause and fix it.
-- Plans: extremely concise, sacrifice grammar for concision. End with unresolved questions, if any.
+- Plans: extremely concise. Fragments are fine as long as each line is clear on its own. End with unresolved questions, if any.
 - After two failed fix attempts, stop and re-plan instead of trying a third variation.
 - Ask only when two readings of a request would produce materially different results; otherwise state the assumption in one line and proceed.
 
